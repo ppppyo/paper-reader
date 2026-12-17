@@ -1,25 +1,28 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { colorCss, db, now, type Highlight, type MarginNote, type Rect } from './db'
+import { hitsStroke, packPoint, strokePath, useInkTool } from './ink'
+import { colorCss, db, newId, now, type Highlight, type MarginNote, type Rect } from './db'
 import { pdfjs, type PDFDocumentProxy } from './pdf'
 
-export const MARGIN_WIDTH = 260
+export type Side = 'left' | 'right'
 
 interface Props {
+  paperId: string
   doc: PDFDocumentProxy
   pageNum: number
   baseSize: { w: number; h: number }
   scale: number
   highlights: Highlight[]
   notes: MarginNote[]
-  marginOpen: boolean
+  /** 여백 한쪽 너비 (0이면 접힘) */
+  marginWidth: number
   focusNoteId: string | null
   /** 따라 읽기로 지금 읽는 곳 (이 쪽이 아니면 빈 배열) */
   focusRects: Rect[]
   onFrameTap: (page: number, rx: number, ry: number, clientX: number, clientY: number) => void
-  onMarginTap: (page: number, ry: number) => void
+  onMarginTap: (page: number, ry: number, side: Side) => void
 }
 
-function PageRow({ doc, pageNum, baseSize, scale, highlights, notes, marginOpen, focusNoteId, focusRects, onFrameTap, onMarginTap }: Props) {
+function PageRow({ paperId, doc, pageNum, baseSize, scale, highlights, notes, marginWidth, focusNoteId, focusRects, onFrameTap, onMarginTap }: Props) {
   const rowRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
@@ -87,6 +90,20 @@ function PageRow({ doc, pageNum, baseSize, scale, highlights, notes, marginOpen,
 
   return (
     <div className="page-row" ref={rowRef} data-row={pageNum}>
+      {marginWidth > 0 && (
+        <NotesColumn
+          paperId={paperId}
+          side="left"
+          pageNum={pageNum}
+          pageWidth={W}
+          width={marginWidth}
+          height={H}
+          notes={notes}
+          highlights={highlights}
+          focusNoteId={focusNoteId}
+          onMarginTap={onMarginTap}
+        />
+      )}
       <div
         className="pageFrame"
         data-page={pageNum}
@@ -132,10 +149,13 @@ function PageRow({ doc, pageNum, baseSize, scale, highlights, notes, marginOpen,
         <div className="textLayer" ref={textRef} />
         <div className="page-num">{pageNum}</div>
       </div>
-      {marginOpen && (
+      {marginWidth > 0 && (
         <NotesColumn
+          paperId={paperId}
+          side="right"
           pageNum={pageNum}
           pageWidth={W}
+          width={marginWidth}
           height={H}
           notes={notes}
           highlights={highlights}
@@ -150,46 +170,159 @@ function PageRow({ doc, pageNum, baseSize, scale, highlights, notes, marginOpen,
 export default memo(PageRow)
 
 interface ColumnProps {
+  paperId: string
+  side: Side
   pageNum: number
   pageWidth: number
+  width: number
   height: number
   notes: MarginNote[]
   highlights: Highlight[]
   focusNoteId: string | null
-  onMarginTap: (page: number, ry: number) => void
+  onMarginTap: (page: number, ry: number, side: Side) => void
 }
 
-/** 여백: 빈 곳을 누르면 그 높이에 메모 카드가 생긴다. 카드끼리 겹치지 않게 아래로 밀어 쌓는다. */
-function NotesColumn({ pageNum, pageWidth, height, notes, highlights, focusNoteId, onMarginTap }: ColumnProps) {
+const GAP = 8
+
+/**
+ * 여백 한쪽. 손가락(또는 마우스)으로 빈 곳을 누르면 그 높이에 글 메모가 생기고,
+ * Apple Pencil로는 바로 손글씨를 쓴다. 글 메모 카드끼리는 겹치지 않게 아래로 밀어 쌓는다.
+ */
+function NotesColumn({ paperId, side, pageNum, pageWidth, width, height, notes, highlights, focusNoteId, onMarginTap }: ColumnProps) {
+  const tool = useInkTool()
+  const colRef = useRef<HTMLDivElement>(null)
   const [heights, setHeights] = useState<Record<string, number>>({})
-  const sorted = [...notes].sort((a, b) => a.y - b.y)
+  const [live, setLive] = useState<number[] | null>(null)
+  const drawing = useRef<{ id: number; points: number[]; erase: boolean } | null>(null)
+  const lastPenUp = useRef(0)
+
+  const mine = notes.filter((n) => (n.side ?? 'right') === side)
+  const textNotes = mine.filter((n) => !n.ink).sort((a, b) => a.y - b.y)
+  const inkNotes = mine.filter((n) => n.ink)
+
   const tops: Record<string, number> = {}
   let bottom = -Infinity
-  for (const n of sorted) {
+  for (const n of textNotes) {
     const t = Math.max(n.y * height - 14, bottom + 8, 0)
     tops[n.id] = t
     bottom = t + (heights[n.id] ?? 60)
   }
   const colHeight = Math.max(height, bottom + 16)
 
-  function handleClick(e: React.MouseEvent<HTMLDivElement>) {
-    if (e.target !== e.currentTarget) return
-    const r = e.currentTarget.getBoundingClientRect()
-    const ry = Math.min(1, Math.max(0, (e.clientY - r.top) / height))
-    onMarginTap(pageNum, ry)
+  // 아이패드에서 Pencil로 쓸 때 화면이 스크롤되지 않게 한다 (손가락 스크롤은 그대로)
+  useEffect(() => {
+    const el = colRef.current
+    if (!el) return
+    const on = (e: TouchEvent) => {
+      if (Array.from(e.touches).some((t) => (t as Touch & { touchType?: string }).touchType === 'stylus')) e.preventDefault()
+    }
+    el.addEventListener('touchstart', on, { passive: false })
+    el.addEventListener('touchmove', on, { passive: false })
+    return () => {
+      el.removeEventListener('touchstart', on)
+      el.removeEventListener('touchmove', on)
+    }
+  }, [])
+
+  const toLocal = (e: React.PointerEvent) => {
+    const r = colRef.current!.getBoundingClientRect()
+    return { x: (e.clientX - r.left) / height, y: (e.clientY - r.top) / height }
   }
 
+  function eraseAt(x: number, y: number) {
+    const tol = 0.012
+    for (const n of inkNotes) {
+      if (n.ink && hitsStroke(n.ink, x, y, tol)) db.notes.update(n.id, { deleted: 1, updatedAt: now() })
+    }
+  }
+
+  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if ((e.target as Element).closest('.note-card')) return
+    if (e.pointerType !== 'pen' && !tool.anyPointer) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const { x, y } = toLocal(e)
+    const erase = tool.mode === 'eraser'
+    drawing.current = { id: e.pointerId, points: erase ? [] : packPoint(x, y, e.pressure || 0.5), erase }
+    if (erase) eraseAt(x, y)
+    else setLive(drawing.current.points)
+  }
+
+  function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const d = drawing.current
+    if (!d || d.id !== e.pointerId) return
+    const events = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent]
+    const r = colRef.current!.getBoundingClientRect()
+    for (const ev of events.length ? events : [e.nativeEvent]) {
+      const x = (ev.clientX - r.left) / height
+      const y = (ev.clientY - r.top) / height
+      if (d.erase) eraseAt(x, y)
+      else d.points.push(...packPoint(x, y, ev.pressure || 0.5))
+    }
+    if (!d.erase) setLive([...d.points])
+  }
+
+  function onPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const d = drawing.current
+    if (!d || d.id !== e.pointerId) return
+    drawing.current = null
+    lastPenUp.current = Date.now()
+    setLive(null)
+    if (d.erase || d.points.length < 6) return
+    let minY = Infinity
+    for (let i = 1; i < d.points.length; i += 3) minY = Math.min(minY, d.points[i])
+    db.notes.add({
+      id: newId(),
+      paperId,
+      page: pageNum,
+      y: minY,
+      text: '',
+      side,
+      ink: { color: tool.color, p: d.points },
+      updatedAt: now(),
+      deleted: 0,
+    })
+  }
+
+  function handleClick(e: React.MouseEvent<HTMLDivElement>) {
+    if (e.target !== e.currentTarget && !(e.target as Element).closest('.ink-layer')) return
+    if (tool.anyPointer || Date.now() - lastPenUp.current < 600) return
+    const r = e.currentTarget.getBoundingClientRect()
+    const ry = Math.min(1, Math.max(0, (e.clientY - r.top) / height))
+    onMarginTap(pageNum, ry, side)
+  }
+
+  // 연결선: 하이라이트가 있는 쪽 가장자리 → 메모 카드
+  const svgLeft = side === 'right' ? -(pageWidth + GAP) : 0
+  const pageLeft = side === 'right' ? 0 : width + GAP // svg 좌표에서 페이지 왼쪽 끝
+  const anchorX = side === 'right' ? pageLeft + pageWidth - 6 : pageLeft + 6
+  const cardX = side === 'right' ? pageWidth + GAP + 6 : width - 6
+
   return (
-    <div className="margin" style={{ width: MARGIN_WIDTH, height: colHeight }} onClick={handleClick}>
-      <svg className="connectors" style={{ left: -pageWidth, width: pageWidth + MARGIN_WIDTH, height: colHeight }}>
-        {sorted.map((n) => {
+    <div
+      ref={colRef}
+      className={`margin margin-${side} ${tool.anyPointer ? 'draw-all' : ''} ${tool.mode === 'eraser' ? 'erasing' : ''}`}
+      style={{ width, height: colHeight }}
+      onClick={handleClick}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+    >
+      <svg className="ink-layer" width={width} height={colHeight}>
+        {inkNotes.map((n) => (
+          <path key={n.id} d={strokePath(n.ink!.p, height)} fill={n.ink!.color} />
+        ))}
+        {live && <path d={strokePath(live, height)} fill={tool.color} />}
+      </svg>
+      <svg className="connectors" style={{ left: svgLeft, width: pageWidth + width + GAP, height: colHeight }}>
+        {textNotes.map((n) => {
           const h = n.highlightId ? highlights.find((x) => x.id === n.highlightId) : undefined
           const r = h?.rects[0]
           if (!h || !r) return null
-          // 본문 글자를 가로지르지 않도록 페이지 오른쪽 가장자리에서 출발한다
-          const x1 = pageWidth - 6
+          const x1 = anchorX
           const y1 = (r.y + r.h / 2) * height
-          const x2 = pageWidth + 8
+          const x2 = cardX
           const y2 = tops[n.id] + 18
           const mid = (x1 + x2) / 2
           const stroke = colorCss(h.color).replace(/\/ [\d.]+\)/, '/ 0.9)')
@@ -201,7 +334,7 @@ function NotesColumn({ pageNum, pageWidth, height, notes, highlights, focusNoteI
           )
         })}
       </svg>
-      {sorted.map((n) => (
+      {textNotes.map((n) => (
         <NoteCard
           key={n.id}
           note={n}
@@ -211,7 +344,9 @@ function NotesColumn({ pageNum, pageWidth, height, notes, highlights, focusNoteI
           onHeight={(h) => setHeights((prev) => (prev[n.id] === h ? prev : { ...prev, [n.id]: h }))}
         />
       ))}
-      {notes.length === 0 && <div className="margin-hint">여백을 눌러 메모</div>}
+      {mine.length === 0 && pageNum === 1 && (
+        <div className="margin-hint">{side === 'right' ? '누르면 메모 · 펜으로 바로 쓰기' : '여백'}</div>
+      )}
     </div>
   )
 }

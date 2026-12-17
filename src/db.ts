@@ -42,6 +42,12 @@ export interface Highlight extends Synced {
   color: HighlightColor
 }
 
+/** 펜 획 하나: p = [x, y, 필압, x, y, 필압, …]. x·y는 쪽 높이에 대한 비율이라 화면 크기가 달라도 모양이 유지된다. */
+export interface InkStroke {
+  color: string
+  p: number[]
+}
+
 export interface MarginNote extends Synced {
   paperId: string
   page: number
@@ -49,6 +55,10 @@ export interface MarginNote extends Synced {
   y: number
   text: string
   highlightId?: string
+  /** 어느 쪽 여백인지 (없으면 오른쪽) */
+  side?: 'left' | 'right'
+  /** 손글씨 획이면 들어 있다 (획 하나 = 기록 하나) */
+  ink?: InkStroke
 }
 
 export interface Word extends Synced {

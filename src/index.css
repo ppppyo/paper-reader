@@ -155,3 +155,15 @@ a { color: var(--accent); text-decoration: none; }
 .unit-switch { display: flex; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .unit-switch button { border: none; background: none; font: inherit; font-size: 13px; padding: 6px 10px; cursor: pointer; color: var(--muted); }
 .unit-switch button.on { background: #e8effc; color: var(--accent); font-weight: 600; }
+
+/* 양쪽 여백과 펜 */
+.margin-right { margin-left: 8px; }
+.margin-left { margin-left: 0; margin-right: 8px; }
+.margin.draw-all { touch-action: none; cursor: crosshair; }
+.margin.erasing { cursor: cell; }
+.ink-layer { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 3; overflow: hidden; }
+.pen-tools { display: flex; align-items: center; gap: 4px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 3px 6px; }
+.pen-dot { width: 24px; height: 24px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; padding: 0; box-shadow: 0 0 0 1px #0002; }
+.pen-dot.on { border-color: white; box-shadow: 0 0 0 2px var(--accent); }
+.pen-txt { border: none; background: none; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; cursor: pointer; color: var(--muted); }
+.pen-txt.on { background: #e8effc; color: var(--accent); font-weight: 600; }

@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { routeHref } from './App'
 import { HIGHLIGHT_COLORS, colorCss, db, newId, now, type Highlight, type HighlightColor, type MarginNote } from './db'
 import LookupSheet from './LookupSheet'
-import PageRow, { MARGIN_WIDTH } from './PageRow'
+import { InkToolContext, PEN_COLORS, type InkTool } from './ink'
+import PageRow, { type Side } from './PageRow'
 import { openPdf, type PDFDocumentProxy } from './pdf'
 import { segmentAt, segmentPage, type FocusUnit, type Segment } from './focus'
 import { readSelection, type SelectionInfo } from './selection'
@@ -86,6 +87,9 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
   const scrollRef = useRef<HTMLDivElement>(null)
   const winW = useWindowWidth()
 
+  // 펜 도구
+  const [ink, setInk] = useState<InkTool>(() => ({ mode: 'pen', color: PEN_COLORS[0].color, anyPointer: false }))
+
   // 따라 읽기
   const [focusOn, setFocusOn] = useState(() => localStorage.getItem(FOCUS_KEY) === '1')
   const [unit, setUnit] = useState<FocusUnit>(() => (localStorage.getItem(UNIT_KEY) as FocusUnit) || 'sentence')
@@ -122,7 +126,9 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
   useEffect(() => localStorage.setItem(ZOOM_KEY, String(zoom)), [zoom])
 
   const baseW = sizes[0]?.w ?? 612
-  const avail = Math.max(320, winW - 24 - (marginOpen ? MARGIN_WIDTH : 0))
+  // 여백은 양쪽. 화면이 좁으면 여백을 줄여서 본문이 너무 작아지지 않게 한다
+  const marginWidth = marginOpen ? Math.min(240, Math.max(140, Math.floor((winW - 24 - 560) / 2))) : 0
+  const avail = Math.max(320, winW - 24 - (marginOpen ? 2 * (marginWidth + 8) : 0))
   const scale = (Math.min(avail, 1100) / baseW) * zoom
 
   // 처음 열 때 마지막으로 읽던 쪽으로 이동
@@ -197,20 +203,21 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
     await db.highlights.add(h)
     setLastColor(color)
     localStorage.setItem(LAST_COLOR_KEY, color)
-    if (withNote) await addNote(sel.page, sel.rects[0].y + sel.rects[0].h / 2, h.id)
+    const r0 = sel.rects[0]
+    if (withNote) await addNote(sel.page, r0.y + r0.h / 2, h.id, r0.x + r0.w / 2 < 0.5 ? 'left' : 'right')
     clearSelection()
   }
 
-  async function addNote(page: number, y: number, highlightId?: string) {
-    const n: MarginNote = { id: newId(), paperId, page, y, text: '', highlightId, updatedAt: now(), deleted: 0 }
+  async function addNote(page: number, y: number, highlightId?: string, side: Side = 'right') {
+    const n: MarginNote = { id: newId(), paperId, page, y, text: '', highlightId, side, updatedAt: now(), deleted: 0 }
     await db.notes.add(n)
     setMarginOpen(true)
     setFocusNoteId(n.id)
   }
 
   const onMarginTap = useCallback(
-    (page: number, ry: number) => {
-      addNote(page, ry)
+    (page: number, ry: number, side: Side) => {
+      addNote(page, ry, undefined, side)
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [paperId],
@@ -254,7 +261,8 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
       requestAnimationFrame(() => setFocusNoteId(existing.id))
       return
     }
-    await addNote(h.page, h.rects[0].y + h.rects[0].h / 2, h.id)
+    const r0 = h.rects[0]
+    await addNote(h.page, r0.y + r0.h / 2, h.id, r0.x + r0.w / 2 < 0.5 ? 'left' : 'right')
   }
 
   function openLookup() {
@@ -273,7 +281,7 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
       })()
     : undefined
 
-  const noteCount = notes?.length ?? 0
+  const noteCount = notes?.filter((n) => !n.ink).length ?? 0
 
   // ---- 따라 읽기 ----
   useEffect(() => localStorage.setItem(FOCUS_KEY, focusOn ? '1' : '0'), [focusOn])
@@ -445,6 +453,33 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
         <button className={`btn ${focusOn ? 'on' : ''}`} onClick={toggleFocus} title="지금 읽는 곳 표시 (키보드 ↓ ↑)">
           따라 읽기
         </button>
+        {marginOpen && (
+          <div className="pen-tools" role="group" aria-label="펜">
+            {PEN_COLORS.map((c) => (
+              <button
+                key={c.color}
+                className={`pen-dot ${ink.mode === 'pen' && ink.color === c.color ? 'on' : ''}`}
+                style={{ background: c.color }}
+                aria-label={`펜 ${c.label}`}
+                title={`펜 ${c.label}`}
+                onClick={() => setInk((t) => ({ ...t, mode: 'pen', color: c.color }))}
+              />
+            ))}
+            <button
+              className={`pen-txt ${ink.mode === 'eraser' ? 'on' : ''}`}
+              onClick={() => setInk((t) => ({ ...t, mode: t.mode === 'eraser' ? 'pen' : 'eraser' }))}
+            >
+              지우개
+            </button>
+            <button
+              className={`pen-txt ${ink.anyPointer ? 'on' : ''}`}
+              title="켜면 손가락이나 마우스로도 여백에 그려요"
+              onClick={() => setInk((t) => ({ ...t, anyPointer: !t.anyPointer }))}
+            >
+              손으로 쓰기
+            </button>
+          </div>
+        )}
         <button className={`btn ${marginOpen ? 'on' : ''}`} onClick={() => setMarginOpen((v) => !v)}>
           여백{noteCount ? ` ${noteCount}` : ''}
         </button>
@@ -453,6 +488,7 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
         </a>
       </header>
 
+      <InkToolContext.Provider value={ink}>
       <div className="pages" ref={scrollRef} onScroll={() => hlMenu && setHlMenu(null)}>
         {loadError && <p className="error">{loadError}</p>}
         {!doc && !loadError && <p className="muted center">PDF 여는 중…</p>}
@@ -466,7 +502,8 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
               scale={scale}
               highlights={hlByPage.get(i + 1) ?? EMPTY}
               notes={notesByPage.get(i + 1) ?? EMPTY}
-              marginOpen={marginOpen}
+              paperId={paperId}
+              marginWidth={marginWidth}
               focusNoteId={focusNoteId}
               focusRects={focusSeg?.page === i + 1 ? focusSeg.rects : EMPTY}
               onFrameTap={onFrameTap}
@@ -474,6 +511,7 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
             />
           ))}
       </div>
+      </InkToolContext.Provider>
 
       {focusOn && (
         <div className="focus-nav">
