@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { hitsStroke, packPoint, strokePath, useInkTool } from './ink'
+import { hitsStroke, InkPath, packPoint, toolStroke, useInkTool } from './ink'
 import { colorCss, db, newId, now, type Highlight, type MarginNote, type Rect } from './db'
 import { pdfjs, type PDFDocumentProxy } from './pdf'
 import { segmentPage, type Segment } from './focus'
@@ -29,6 +29,12 @@ const SKIM_MIN_CHARS = 120
 
 function PageRow({ paperId, doc, pageNum, baseSize, scale, highlights, notes, marginWidth, focusNoteId, focusRects, onFrameTap, onMarginTap, onSkim }: Props) {
   const [paras, setParas] = useState<Segment[]>([])
+  const tool = useInkTool()
+  const frameRef = useRef<HTMLDivElement>(null)
+  const [live, setLive] = useState<number[] | null>(null)
+  const drawing = useRef<{ id: number; points: number[]; erase: boolean } | null>(null)
+  const lastPenUp = useRef(0)
+  const pageInk = notes.filter((n) => n.side === 'page' && n.ink)
   const rowRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
@@ -88,7 +94,86 @@ function PageRow({ paperId, doc, pageNum, baseSize, scale, highlights, notes, ma
     }
   }, [near, scale, doc, pageNum])
 
+  // ── 논문 위에 펜·형광펜으로 쓰기 (Apple Pencil, 또는 "손으로 쓰기"를 켰을 때 손가락·마우스) ──
+  useEffect(() => {
+    const el = frameRef.current
+    if (!el) return
+    const on = (e: TouchEvent) => {
+      if (Array.from(e.touches).some((t) => (t as Touch & { touchType?: string }).touchType === 'stylus')) e.preventDefault()
+    }
+    el.addEventListener('touchstart', on, { passive: false })
+    el.addEventListener('touchmove', on, { passive: false })
+    return () => {
+      el.removeEventListener('touchstart', on)
+      el.removeEventListener('touchmove', on)
+    }
+  }, [])
+
+  const frameXY = (ev: { clientX: number; clientY: number }) => {
+    const r = frameRef.current!.getBoundingClientRect()
+    return { x: (ev.clientX - r.left) / H, y: (ev.clientY - r.top) / H }
+  }
+
+  function eraseOnPage(x: number, y: number) {
+    for (const n of pageInk) {
+      if (n.ink && hitsStroke(n.ink, x, y, 0.012)) db.notes.update(n.id, { deleted: 1, updatedAt: now() })
+    }
+  }
+
+  function onPagePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if ((e.target as Element).closest('.skim-btn')) return
+    if (e.pointerType !== 'pen' && !tool.anyPointer) return
+    e.preventDefault()
+    window.getSelection()?.removeAllRanges()
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // 포인터 캡처가 안 되는 환경
+    }
+    const { x, y } = frameXY(e)
+    const erase = tool.mode === 'eraser'
+    drawing.current = { id: e.pointerId, points: erase ? [] : packPoint(x, y, e.pressure || 0.5), erase }
+    if (erase) eraseOnPage(x, y)
+    else setLive(drawing.current.points)
+  }
+
+  function onPagePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const d = drawing.current
+    if (!d || d.id !== e.pointerId) return
+    e.preventDefault()
+    const events = e.nativeEvent.getCoalescedEvents?.() ?? []
+    for (const ev of events.length ? events : [e.nativeEvent]) {
+      const { x, y } = frameXY(ev)
+      if (d.erase) eraseOnPage(x, y)
+      else d.points.push(...packPoint(x, y, ev.pressure || 0.5))
+    }
+    if (!d.erase) setLive([...d.points])
+  }
+
+  function onPagePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const d = drawing.current
+    if (!d || d.id !== e.pointerId) return
+    drawing.current = null
+    lastPenUp.current = Date.now()
+    setLive(null)
+    if (d.erase || d.points.length < 6) return
+    let minY = Infinity
+    for (let i = 1; i < d.points.length; i += 3) minY = Math.min(minY, d.points[i])
+    db.notes.add({
+      id: newId(),
+      paperId,
+      page: pageNum,
+      y: minY,
+      text: '',
+      side: 'page',
+      ink: toolStroke(tool, d.points),
+      updatedAt: now(),
+      deleted: 0,
+    })
+  }
+
   function handleFrameClick(e: React.MouseEvent<HTMLDivElement>) {
+    if (Date.now() - lastPenUp.current < 600) return
     const sel = window.getSelection()
     if (sel && !sel.isCollapsed) return
     const r = e.currentTarget.getBoundingClientRect()
@@ -112,7 +197,8 @@ function PageRow({ paperId, doc, pageNum, baseSize, scale, highlights, notes, ma
         />
       )}
       <div
-        className="pageFrame"
+        ref={frameRef}
+        className={`pageFrame ${tool.anyPointer ? 'draw-all' : ''} ${tool.mode === 'eraser' ? 'erasing' : ''}`}
         data-page={pageNum}
         style={
           {
@@ -123,6 +209,10 @@ function PageRow({ paperId, doc, pageNum, baseSize, scale, highlights, notes, ma
           } as React.CSSProperties
         }
         onClick={handleFrameClick}
+        onPointerDown={onPagePointerDown}
+        onPointerMove={onPagePointerMove}
+        onPointerUp={onPagePointerUp}
+        onPointerCancel={onPagePointerUp}
       >
         <canvas ref={canvasRef} style={{ width: W, height: H }} />
         <div className="hl-layer">
@@ -142,6 +232,14 @@ function PageRow({ paperId, doc, pageNum, baseSize, scale, highlights, notes, ma
             )),
           )}
         </div>
+        {(pageInk.length > 0 || live) && (
+          <svg className="page-ink" width={W} height={H}>
+            {pageInk.map((n) => (
+              <InkPath key={n.id} ink={n.ink!} height={H} />
+            ))}
+            {live && <InkPath ink={toolStroke(tool, live)} height={H} />}
+          </svg>
+        )}
         {focusRects.length > 0 && (
           <div className="focus-layer">
             {focusRects.map((r, i) => (
@@ -270,7 +368,11 @@ function NotesColumn({ paperId, side, pageNum, pageWidth, width, height, notes, 
     if ((e.target as Element).closest('.note-card')) return
     if (e.pointerType !== 'pen' && !tool.anyPointer) return
     e.preventDefault()
-    e.currentTarget.setPointerCapture(e.pointerId)
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // 포인터 캡처가 안 되는 환경
+    }
     const { x, y } = toLocal(e)
     const erase = tool.mode === 'eraser'
     drawing.current = { id: e.pointerId, points: erase ? [] : packPoint(x, y, e.pressure || 0.5), erase }
@@ -308,7 +410,7 @@ function NotesColumn({ paperId, side, pageNum, pageWidth, width, height, notes, 
       y: minY,
       text: '',
       side,
-      ink: { color: tool.color, p: d.points },
+      ink: toolStroke(tool, d.points),
       updatedAt: now(),
       deleted: 0,
     })
@@ -341,9 +443,9 @@ function NotesColumn({ paperId, side, pageNum, pageWidth, width, height, notes, 
     >
       <svg className="ink-layer" width={width} height={colHeight}>
         {inkNotes.map((n) => (
-          <path key={n.id} d={strokePath(n.ink!.p, height)} fill={n.ink!.color} />
+          <InkPath key={n.id} ink={n.ink!} height={height} />
         ))}
-        {live && <path d={strokePath(live, height)} fill={tool.color} />}
+        {live && <InkPath ink={toolStroke(tool, live)} height={height} />}
       </svg>
       <svg className="connectors" style={{ left: svgLeft, width: pageWidth + width + GAP, height: colHeight }}>
         {textNotes.map((n) => {

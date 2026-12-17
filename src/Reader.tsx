@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { routeHref } from './App'
 import { HIGHLIGHT_COLORS, colorCss, db, newId, now, type Highlight, type HighlightColor, type MarginNote } from './db'
 import LookupSheet from './LookupSheet'
-import { InkToolContext, PEN_COLORS, type InkTool } from './ink'
+import { HL_INK, InkToolContext, PEN_COLORS, type InkTool } from './ink'
 import PageRow, { type Side } from './PageRow'
 import { openPdf, type PDFDocumentProxy } from './pdf'
 import { segmentAt, segmentPage, type FocusUnit, type Segment } from './focus'
@@ -95,7 +95,7 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
   const winW = useWindowWidth()
 
   // 펜 도구
-  const [ink, setInk] = useState<InkTool>(() => ({ mode: 'pen', color: PEN_COLORS[0].color, anyPointer: false }))
+  const [ink, setInk] = useState<InkTool>(() => ({ mode: 'pen', color: PEN_COLORS[0].color, hlColor: 'yellow', anyPointer: false }))
 
   // 따라 읽기
   const [focusOn, setFocusOn] = useState(() => localStorage.getItem(FOCUS_KEY) === '1')
@@ -513,7 +513,7 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
         <button className={`btn ${focusOn ? 'on' : ''}`} onClick={toggleFocus} title="지금 읽는 곳 표시 (키보드 ↓ ↑)">
           따라 읽기
         </button>
-        {marginOpen && (
+        {(
           <div className="pen-tools" role="group" aria-label="펜">
             {PEN_COLORS.map((c) => (
               <button
@@ -525,6 +525,17 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
                 onClick={() => setInk((t) => ({ ...t, mode: 'pen', color: c.color }))}
               />
             ))}
+            <span className="pen-sep" />
+            {HIGHLIGHT_COLORS.map((c) => (
+              <button
+                key={c.color}
+                className={`hl-dot ${ink.mode === 'highlighter' && ink.hlColor === c.color ? 'on' : ''}`}
+                style={{ background: HL_INK[c.color] }}
+                aria-label={`형광펜 ${c.label}`}
+                title={`형광펜 (${c.label})`}
+                onClick={() => setInk((t) => ({ ...t, mode: 'highlighter', hlColor: c.color }))}
+              />
+            ))}
             <button
               className={`pen-txt ${ink.mode === 'eraser' ? 'on' : ''}`}
               onClick={() => setInk((t) => ({ ...t, mode: t.mode === 'eraser' ? 'pen' : 'eraser' }))}
@@ -533,7 +544,7 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
             </button>
             <button
               className={`pen-txt ${ink.anyPointer ? 'on' : ''}`}
-              title="켜면 손가락이나 마우스로도 여백에 그려요"
+              title="켜면 손가락이나 마우스로도 논문과 여백에 그려요 (끄면 Apple Pencil만)"
               onClick={() => setInk((t) => ({ ...t, anyPointer: !t.anyPointer }))}
             >
               손으로 쓰기

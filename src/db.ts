@@ -44,8 +44,11 @@ export interface Highlight extends Synced {
 
 /** 펜 획 하나: p = [x, y, 필압, x, y, 필압, …]. x·y는 쪽 높이에 대한 비율이라 화면 크기가 달라도 모양이 유지된다. */
 export interface InkStroke {
+  /** 펜: CSS 색. 형광펜: 하이라이트 색 이름(yellow 등) */
   color: string
   p: number[]
+  /** 형광펜 획 */
+  hl?: 1
 }
 
 export interface MarginNote extends Synced {
@@ -56,7 +59,7 @@ export interface MarginNote extends Synced {
   text: string
   highlightId?: string
   /** 어느 쪽 여백인지 (없으면 오른쪽) */
-  side?: 'left' | 'right'
+  side?: 'left' | 'right' | 'page'
   /** 손글씨 획이면 들어 있다 (획 하나 = 기록 하나) */
   ink?: InkStroke
   /** AI가 정리한 메모 (직접 쓴 메모와 구분해서 보여 준다) */
