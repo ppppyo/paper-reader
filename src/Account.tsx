@@ -3,6 +3,8 @@ import { routeHref } from './App'
 import { startSync, syncNow, useSyncState } from './sync'
 import { configFromBuild, getClient, normalizeUrl, readConfig, saveConfig } from './sync/supabase'
 import { aiEnabled, setAiEnabled } from './ai'
+import { loadNmt, nmtEnabled, setNmtEnabled } from './nmt'
+import { canTranslate } from './translate'
 
 function ago(t: number | null) {
   if (!t) return '아직 안 함'
@@ -23,6 +25,24 @@ export default function Account() {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   const [aiOn, setAiOn] = useState(aiEnabled)
+  const [nmtOn, setNmtOn] = useState(nmtEnabled)
+  const [nmtMsg, setNmtMsg] = useState('')
+  const [nmtBusy, setNmtBusy] = useState(false)
+
+  async function getModel() {
+    setNmtBusy(true)
+    setNmtMsg('번역 모델 받는 중… 0%')
+    try {
+      await loadNmt((p, mb) => setNmtMsg(`번역 모델 받는 중… ${Math.round(p)}%${mb ? ` (전체 ${Math.round(mb)}MB)` : ''}`))
+      setNmtEnabled(true)
+      setNmtOn(true)
+      setNmtMsg('받았어요. 이제 이 기기에서도 훑어보기 정리 문장이 한국어로 나와요.')
+    } catch (e) {
+      setNmtMsg(`받기 실패: ${(e as Error).message}`)
+    } finally {
+      setNmtBusy(false)
+    }
+  }
 
   function saveServer() {
     const fixed = normalizeUrl(url)
@@ -155,6 +175,36 @@ export default function Account() {
           />
           이 기기에서 훑어보기 정리 버튼 보이기
         </label>
+        {canTranslate() ? (
+          <p className="muted small">이 브라우저는 내장 번역이 있어서 문장도 한국어로 나와요.</p>
+        ) : (
+          <>
+            <h3 className="small-h">이 기기용 번역 모델 (선택)</h3>
+            <p className="muted small">
+              이 브라우저(아이패드 Safari 등)에는 내장 번역이 없어요. 무료 번역 모델을 한 번 받아 두면 문장도 한국어로 바뀌어요.
+              처음 한 번 수백 MB를 받으니 와이파이에서 받으세요. 번역은 기기 안에서만 하고, 문단 하나에 몇 초~수십 초 걸릴 수 있어요.
+            </p>
+            <div className="row">
+              <button className="btn primary" disabled={nmtBusy} onClick={getModel}>
+                {nmtOn ? '번역 모델 다시 확인' : '번역 모델 받기'}
+              </button>
+              {nmtOn && (
+                <button
+                  className="btn"
+                  disabled={nmtBusy}
+                  onClick={() => {
+                    setNmtEnabled(false)
+                    setNmtOn(false)
+                    setNmtMsg('번역 모델을 쓰지 않아요.')
+                  }}
+                >
+                  끄기
+                </button>
+              )}
+            </div>
+            {nmtMsg && <p className="panel-msg small">{nmtMsg}</p>}
+          </>
+        )}
       </div>
 
       {!fromBuild && (

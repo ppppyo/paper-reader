@@ -1,12 +1,26 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { readFileSync } from 'node:fs'
+
+const ortVersion = JSON.parse(readFileSync('node_modules/onnxruntime-web/package.json', 'utf8')).version as string
 
 // base를 './'로 두어 어느 주소(GitHub Pages 하위 경로 포함)에 올려도 동작하게 한다.
 export default defineConfig({
   base: './',
+  define: {
+    __ORT_VERSION__: JSON.stringify(ortVersion),
+  },
+  worker: { format: 'es' },
   plugins: [
     react(),
+    {
+      // 번역 모델 실행기(wasm, 26MB)는 CDN에서 받는다. Cloudflare Pages는 25MB가 넘는 파일을 올릴 수 없다.
+      name: 'drop-ort-wasm',
+      generateBundle(_o, bundle) {
+        for (const k of Object.keys(bundle)) if (/ort-wasm.*\.wasm$/.test(k)) delete bundle[k]
+      },
+    },
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['apple-touch-icon.png'],

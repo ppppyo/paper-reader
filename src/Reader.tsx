@@ -11,7 +11,8 @@ import { readSelection, type SelectionInfo } from './selection'
 import { ensureFile } from './sync'
 import { aiEnabled } from './ai'
 import { skimNote } from './skim'
-import { canTranslate, getEnKo, NO_TRANSLATOR_MSG } from './translate'
+import { canTranslate, getEnKo } from './translate'
+import { nmtEnabled, nmtTranslate } from './nmt'
 
 const LAST_COLOR_KEY = 'pr:lastColor'
 const MARGIN_KEY = 'pr:marginOpen'
@@ -327,27 +328,40 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
         return chain
       }
       let lastStatus = 0
-      // 클릭 직후에 번역 준비를 시작해야 한다 (모델 내려받기는 사용자 동작이 필요)
-      const prep = getEnKo((st) => {
+      const status = (st: string) => {
         if (Date.now() - lastStatus < 700) return
         lastStatus = Date.now()
         void write(`${base}\n\n(${st})`)
-      })
-      await write(canTranslate() ? `${base}\n\n(한국어로 번역하는 중…)` : `${base}\n\n(${NO_TRANSLATOR_MSG})`, true)
-      setMarginOpen(true)
-      const r = await prep
-      if (!r.ok) {
-        if (canTranslate()) await write(`${base}\n\n(${r.reason})`)
-        return
       }
-      let failed: Error | null = null
-      const ko = await skimNote(text, (s) =>
-        r.t.translate(s).catch((e: Error) => {
-          failed = e
-          throw e
-        }),
-      )
-      await write(failed ? `${ko}\n\n(일부 문장 번역 실패: ${(failed as Error).message})` : ko)
+      const finish = async (tr: (s: string) => Promise<string>) => {
+        let failed: Error | null = null
+        const ko = await skimNote(text, (s) =>
+          tr(s).catch((e: Error) => {
+            failed = e
+            throw e
+          }),
+        )
+        await write(failed ? `${ko}\n\n(일부 문장 번역 실패: ${(failed as Error).message})` : ko)
+      }
+
+      // 1) PC Chrome·Edge: 브라우저 내장 번역 (클릭 직후에 준비를 시작해야 한다)
+      if (canTranslate()) {
+        const prep = getEnKo(status)
+        await write(`${base}\n\n(한국어로 번역하는 중…)`, true)
+        setMarginOpen(true)
+        const r = await prep
+        if (!r.ok) return void (await write(`${base}\n\n(${r.reason})`))
+        return finish((s) => r.t.translate(s))
+      }
+      // 2) 아이패드 등: 받아 둔 번역 모델
+      if (nmtEnabled()) {
+        await write(`${base}\n\n(기기 안 번역 모델로 번역하는 중… 조금 걸려요)`, true)
+        setMarginOpen(true)
+        return finish(async (s) => (await nmtTranslate([s], (p) => status(`번역 모델 불러오는 중… ${Math.round(p)}%`)))[0])
+      }
+      // 3) 번역 없음
+      await write(`${base}\n\n(문장은 영어 원문이에요. 동기화 화면에서 "번역 모델 받기"를 하면 이 기기에서도 한국어로 바뀌어요.)`, true)
+      setMarginOpen(true)
     },
     [paperId],
   )
