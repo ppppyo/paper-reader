@@ -41,6 +41,12 @@ create policy "own records" on public.records
   using (user_id = auth.uid())
   with check (user_id = auth.uid());
 
+-- 표 사용 권한: 새 Supabase 프로젝트는 표를 만들어도 로그인 사용자에게 권한을 자동으로 주지 않는다.
+-- 로그인한 사용자(authenticated)에게만 주고, 로그인 안 한 사용자(anon)는 막는다. 행은 위 보안 규칙으로 자기 것만 보인다.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on table public.records to authenticated;
+revoke all on table public.records from anon;
+
 -- 4) PDF 파일 저장소: 비공개 버킷, 경로는 "<내 user id>/<논문 id>.pdf"
 insert into storage.buckets (id, name, public)
 values ('pdfs', 'pdfs', false)
