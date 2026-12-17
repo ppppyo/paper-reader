@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 /**
- * 기기 안 번역 모델(NLLB-200 600M, 8비트) 일꾼.
+ * 기기 안 번역 모델(M2M100 418M, 8비트, 약 630MB) 일꾼.
  * 처음 한 번 모델을 받아 브라우저 저장소(Cache)에 두고, 그다음부터는 인터넷 없이 번역한다.
  */
 import { env, pipeline, type TranslationPipeline } from '@huggingface/transformers'
@@ -11,7 +11,8 @@ declare const __ORT_VERSION__: string
 // 실행기(wasm)는 CDN에서 받아 브라우저가 캐시한다 (앱 파일에 넣기엔 너무 크다)
 if (env.backends.onnx.wasm) env.backends.onnx.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${__ORT_VERSION__}/dist/`
 
-export const NMT_MODEL = 'Xenova/nllb-200-distilled-600M'
+// Meta M2M100(418M)을 브라우저용(ONNX)으로 바꾼 것. 영→한 품질을 직접 확인함.
+export const NMT_MODEL = 'Xenova/m2m100_418M'
 
 type In = { id: number; kind: 'load' } | { id: number; kind: 'translate'; texts: string[] }
 
@@ -39,7 +40,7 @@ self.onmessage = async (e: MessageEvent<In>) => {
     if (m.kind === 'load') return post({ kind: 'done' })
     const out: string[] = []
     for (const s of m.texts) {
-      const r = (await t(s, { src_lang: 'eng_Latn', tgt_lang: 'kor_Hang', max_length: 400 } as never)) as unknown as { translation_text: string }[]
+      const r = (await t(s, { src_lang: 'en', tgt_lang: 'ko', max_new_tokens: 256 } as never)) as unknown as { translation_text: string }[]
       out.push(r[0]?.translation_text ?? s)
     }
     post({ kind: 'done', out })
