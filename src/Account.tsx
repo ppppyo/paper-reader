@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { routeHref } from './App'
 import { startSync, syncNow, useSyncState } from './sync'
-import { configFromBuild, getClient, readConfig, saveConfig } from './sync/supabase'
+import { configFromBuild, getClient, normalizeUrl, readConfig, saveConfig } from './sync/supabase'
 import { aiEnabled, setAiEnabled } from './ai'
 
 function ago(t: number | null) {
@@ -25,12 +25,22 @@ export default function Account() {
   const [aiOn, setAiOn] = useState(aiEnabled)
 
   function saveServer() {
-    if (!/^https:\/\/.+/.test(url.trim()) || key.trim().length < 20) {
-      setMsg('Project URL(https://…)과 anon public key를 확인해 주세요.')
+    const fixed = normalizeUrl(url)
+    if (!fixed) {
+      setMsg('Project URL을 확인해 주세요. Supabase의 Project Settings → Data API(또는 API)에 있는 https://xxxx.supabase.co 주소예요.')
       return
     }
-    saveConfig({ url, anonKey: key })
-    setMsg('서버 설정을 저장했어요.')
+    if (url.replace(/\s+/g, '').startsWith('eyJ')) {
+      setMsg('URL 칸에 키가 들어간 것 같아요. 위 칸에는 https://xxxx.supabase.co 주소를 넣어 주세요.')
+      return
+    }
+    if (key.replace(/\s+/g, '').length < 20) {
+      setMsg('anon public key를 확인해 주세요.')
+      return
+    }
+    saveConfig({ url: fixed, anonKey: key })
+    setUrl(fixed)
+    setMsg(fixed === url.trim() ? '서버 설정을 저장했어요.' : `주소를 ${fixed} 로 고쳐서 저장했어요.`)
     startSync()
   }
 
@@ -55,7 +65,11 @@ export default function Account() {
           ? '이메일이나 비밀번호가 맞지 않아요.'
           : /not confirmed/i.test(m)
             ? '가입 확인 메일의 링크를 먼저 눌러 주세요.'
-            : m,
+            : /invalid path|failed to fetch|load failed|networkerror/i.test(m)
+              ? '서버 주소가 맞지 않는 것 같아요. 아래 서버 설정의 Project URL이 https://xxxx.supabase.co 꼴인지 확인해 주세요.'
+              : /invalid api key|no api key/i.test(m)
+                ? 'anon public key가 맞지 않아요. 서버 설정에서 키를 다시 넣어 주세요.'
+                : m,
       )
     } finally {
       setBusy(false)

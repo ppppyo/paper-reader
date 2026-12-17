@@ -8,14 +8,35 @@ export interface SupabaseConfig {
   anonKey: string
 }
 
+/**
+ * 사용자가 넣은 Project URL을 https://<ref>.supabase.co 꼴로 고친다.
+ * 끝의 / 나 /rest/v1/ 같은 경로, 앞뒤 공백, 대시보드 주소(supabase.com/dashboard/project/<ref>)를 처리한다.
+ * 고칠 수 없으면 null.
+ */
+export function normalizeUrl(raw: string): string | null {
+  let t = raw.replace(/\s+/g, '')
+  if (!t) return null
+  if (!/^https?:\/\//i.test(t)) t = 'https://' + t
+  let u: URL
+  try {
+    u = new URL(t)
+  } catch {
+    return null
+  }
+  const dash = u.pathname.match(/\/project\/([a-z0-9]{10,})/i)
+  if (/(^|\.)supabase\.com$/i.test(u.hostname)) return dash ? `https://${dash[1].toLowerCase()}.supabase.co` : null
+  if (!u.hostname.includes('.')) return null
+  return u.origin
+}
+
 /** 빌드할 때 넣은 값(VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY)이 있으면 쓰고, 없으면 앱 설정 화면에서 넣은 값을 쓴다. */
 export function readConfig(): SupabaseConfig | null {
   const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
   const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
-  if (url && anonKey) return { url, anonKey }
+  if (url && anonKey) return { url: normalizeUrl(url) ?? url, anonKey: anonKey.trim() }
   try {
     const saved = JSON.parse(localStorage.getItem(CONFIG_KEY) ?? 'null') as SupabaseConfig | null
-    if (saved?.url && saved?.anonKey) return saved
+    if (saved?.url && saved?.anonKey) return { url: normalizeUrl(saved.url) ?? saved.url, anonKey: saved.anonKey.trim() }
   } catch {
     // 잘못 저장된 값은 무시
   }
@@ -25,7 +46,7 @@ export function readConfig(): SupabaseConfig | null {
 export const configFromBuild = () => !!(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY)
 
 export function saveConfig(c: SupabaseConfig | null) {
-  if (c) localStorage.setItem(CONFIG_KEY, JSON.stringify({ url: c.url.trim().replace(/\/+$/, ''), anonKey: c.anonKey.trim() }))
+  if (c) localStorage.setItem(CONFIG_KEY, JSON.stringify({ url: normalizeUrl(c.url) ?? c.url.trim(), anonKey: c.anonKey.replace(/\s+/g, '') }))
   else localStorage.removeItem(CONFIG_KEY)
 }
 
