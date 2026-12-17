@@ -5,12 +5,15 @@ import { HIGHLIGHT_COLORS, colorCss, db, newId, now, type Highlight, type Highli
 import LookupSheet from './LookupSheet'
 import PageRow, { MARGIN_WIDTH } from './PageRow'
 import { openPdf, type PDFDocumentProxy } from './pdf'
+import { segmentAt, segmentPage, type FocusUnit, type Segment } from './focus'
 import { readSelection, type SelectionInfo } from './selection'
 import { ensureFile } from './sync'
 
 const LAST_COLOR_KEY = 'pr:lastColor'
 const MARGIN_KEY = 'pr:marginOpen'
 const ZOOM_KEY = 'pr:zoom'
+const FOCUS_KEY = 'pr:focusOn'
+const UNIT_KEY = 'pr:focusUnit'
 
 function useWindowWidth() {
   const [w, setW] = useState(window.innerWidth)
@@ -33,6 +36,26 @@ function groupByPage<T extends { page: number }>(items: T[] | undefined) {
 }
 
 const EMPTY: never[] = []
+
+const isTyping = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+
+/** 그 쪽의 텍스트 레이어가 준비될 때까지 기다린다 (화면 밖이면 그 쪽으로 스크롤해서 그리게 한다) */
+function waitTextReady(page: number, timeout = 4000): Promise<HTMLElement | null> {
+  const frame = document.querySelector<HTMLElement>(`[data-page="${page}"]`)
+  if (!frame) return Promise.resolve(null)
+  if (frame.dataset.textReady === '1') return Promise.resolve(frame)
+  frame.scrollIntoView({ block: 'start' })
+  return new Promise((resolve) => {
+    const done = () => {
+      frame.removeEventListener('textready', done)
+      window.clearTimeout(t)
+      resolve(frame.dataset.textReady === '1' ? frame : null)
+    }
+    const t = window.setTimeout(done, timeout)
+    frame.addEventListener('textready', done)
+  })
+}
 
 export default function Reader({ paperId, startPage }: { paperId: string; startPage?: number }) {
   const paper = useLiveQuery(() => db.papers.get(paperId), [paperId])
@@ -62,6 +85,13 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
   const [currentPage, setCurrentPage] = useState(1)
   const scrollRef = useRef<HTMLDivElement>(null)
   const winW = useWindowWidth()
+
+  // 따라 읽기
+  const [focusOn, setFocusOn] = useState(() => localStorage.getItem(FOCUS_KEY) === '1')
+  const [unit, setUnit] = useState<FocusUnit>(() => (localStorage.getItem(UNIT_KEY) as FocusUnit) || 'sentence')
+  const [cursor, setCursor] = useState<{ page: number; offset: number } | null>(null)
+  const [focusSeg, setFocusSeg] = useState<{ page: number; rects: Segment['rects'] } | null>(null)
+  const segCache = useRef(new Map<string, Segment[]>())
 
   // PDF 열기
   useEffect(() => {
@@ -101,6 +131,7 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
     if (restored.current || !doc || !paper) return
     restored.current = true
     const target = startPage ?? paper.lastPage
+    if (!startPage && paper.readingPos) setCursor(paper.readingPos)
     if (target > 1) {
       requestAnimationFrame(() => {
         document.querySelector(`[data-row="${target}"]`)?.scrollIntoView({ block: 'start' })
@@ -195,6 +226,11 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
       h.rects.some((r) => rx >= r.x - pad && rx <= r.x + r.w + pad && ry >= r.y - pad && ry <= r.y + r.h + pad),
     )
     setHlMenu(hit ? { h: hit, x: cx, y: cy } : null)
+    if (!hit && focusOnRef.current) {
+      const segs = segsRef.current(page)
+      const i = segs ? segmentAt(segs, rx, ry) : -1
+      if (segs && i >= 0) setCursor({ page, offset: segs[i].start })
+    }
   }, [])
 
   async function recolor(h: Highlight, color: HighlightColor) {
@@ -239,6 +275,144 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
 
   const noteCount = notes?.length ?? 0
 
+  // ---- 따라 읽기 ----
+  useEffect(() => localStorage.setItem(FOCUS_KEY, focusOn ? '1' : '0'), [focusOn])
+  useEffect(() => localStorage.setItem(UNIT_KEY, unit), [unit])
+
+  const getSegs = useCallback(
+    (page: number): Segment[] | null => {
+      const key = `${page}:${unit}`
+      const hit = segCache.current.get(key)
+      if (hit) return hit
+      const frame = document.querySelector<HTMLElement>(`[data-page="${page}"]`)
+      const segs = frame ? segmentPage(frame, unit) : null
+      if (segs) segCache.current.set(key, segs)
+      return segs
+    },
+    [unit],
+  )
+  const segsRef = useRef(getSegs)
+  const focusOnRef = useRef(focusOn)
+  useEffect(() => {
+    segsRef.current = getSegs
+    focusOnRef.current = focusOn
+  }, [getSegs, focusOn])
+
+  const indexOf = (segs: Segment[], offset: number) => {
+    let idx = segs.findIndex((s) => offset < s.end)
+    if (idx < 0) idx = segs.length - 1
+    return idx
+  }
+
+  async function segsReady(page: number) {
+    const ready = getSegs(page)
+    if (ready) return ready
+    const frame = await waitTextReady(page)
+    return frame ? getSegs(page) : null
+  }
+
+  async function step(dir: 1 | -1) {
+    if (!doc) return
+    if (!cursor) {
+      const segs = await segsReady(currentPage)
+      if (segs?.length) setCursor({ page: currentPage, offset: segs[0].start })
+      return
+    }
+    const segs = await segsReady(cursor.page)
+    if (segs?.length) {
+      const next = indexOf(segs, cursor.offset) + dir
+      if (next >= 0 && next < segs.length) {
+        setCursor({ page: cursor.page, offset: segs[next].start })
+        return
+      }
+    }
+    // 쪽 넘기기 (글자가 없는 쪽은 건너뛴다)
+    for (let p = cursor.page + dir; p >= 1 && p <= doc.numPages; p += dir) {
+      const s = await segsReady(p)
+      if (s?.length) {
+        setCursor({ page: p, offset: (dir === 1 ? s[0] : s[s.length - 1]).start })
+        return
+      }
+    }
+  }
+  const stepRef = useRef(step)
+  useEffect(() => {
+    stepRef.current = step
+  })
+
+  // 지금 읽는 조각의 위치 계산 (쪽이 그려지면 다시)
+  useEffect(() => {
+    if (!focusOn || !cursor) {
+      setFocusSeg(null)
+      return
+    }
+    const compute = () => {
+      const segs = getSegs(cursor.page)
+      if (!segs?.length) return false
+      setFocusSeg({ page: cursor.page, rects: segs[indexOf(segs, cursor.offset)].rects })
+      return true
+    }
+    if (compute()) return
+    const frame = document.querySelector<HTMLElement>(`[data-page="${cursor.page}"]`)
+    const on = () => compute()
+    frame?.addEventListener('textready', on)
+    return () => frame?.removeEventListener('textready', on)
+  }, [focusOn, cursor, getSegs])
+
+  // 읽는 곳이 화면 위쪽 1/3쯤에 오도록 스크롤
+  useEffect(() => {
+    const box = scrollRef.current
+    if (!focusSeg || !box) return
+    const frame = document.querySelector<HTMLElement>(`[data-page="${focusSeg.page}"]`)
+    if (!frame) return
+    const fr = frame.getBoundingClientRect()
+    const br = box.getBoundingClientRect()
+    const first = focusSeg.rects[0]
+    const last = focusSeg.rects[focusSeg.rects.length - 1]
+    const top = fr.top + first.y * fr.height
+    const bottom = fr.top + (last.y + last.h) * fr.height
+    if (top < br.top + br.height * 0.12 || bottom > br.top + br.height * 0.7) {
+      box.scrollBy({ top: top - (br.top + br.height * 0.3), behavior: 'smooth' })
+    }
+  }, [focusSeg])
+
+  // 위치 저장 (동기화되어 다른 기기에서도 이어 읽기)
+  useEffect(() => {
+    if (!cursor) return
+    const t = window.setTimeout(() => {
+      db.papers.update(paperId, { readingPos: cursor, lastPage: cursor.page, updatedAt: now() })
+    }, 800)
+    return () => window.clearTimeout(t)
+  }, [cursor, paperId])
+
+  // PC 키보드: ↓ → 스페이스 j = 다음, ↑ ← k = 이전
+  useEffect(() => {
+    if (!focusOn) return
+    const on = (e: KeyboardEvent) => {
+      if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey) return
+      if (['ArrowDown', 'ArrowRight', ' ', 'j'].includes(e.key)) {
+        e.preventDefault()
+        stepRef.current(e.shiftKey && e.key === ' ' ? -1 : 1)
+      } else if (['ArrowUp', 'ArrowLeft', 'k'].includes(e.key)) {
+        e.preventDefault()
+        stepRef.current(-1)
+      }
+    }
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [focusOn])
+
+  function toggleFocus() {
+    const on = !focusOn
+    setFocusOn(on)
+    if (on && !cursor) {
+      ;(async () => {
+        const segs = await segsReady(currentPage)
+        if (segs?.length) setCursor({ page: currentPage, offset: segs[0].start })
+      })()
+    }
+  }
+
   return (
     <div className="reader">
       <header className="topbar">
@@ -257,6 +431,19 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
         </button>
         <button className="btn" onClick={() => setZoom((z) => Math.min(3, +(z + 0.1).toFixed(2)))} aria-label="확대">
           +
+        </button>
+        {focusOn && (
+          <div className="unit-switch" role="group" aria-label="넘기는 단위">
+            <button className={unit === 'sentence' ? 'on' : ''} onClick={() => setUnit('sentence')}>
+              문장
+            </button>
+            <button className={unit === 'paragraph' ? 'on' : ''} onClick={() => setUnit('paragraph')}>
+              문단
+            </button>
+          </div>
+        )}
+        <button className={`btn ${focusOn ? 'on' : ''}`} onClick={toggleFocus} title="지금 읽는 곳 표시 (키보드 ↓ ↑)">
+          따라 읽기
         </button>
         <button className={`btn ${marginOpen ? 'on' : ''}`} onClick={() => setMarginOpen((v) => !v)}>
           여백{noteCount ? ` ${noteCount}` : ''}
@@ -281,11 +468,23 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
               notes={notesByPage.get(i + 1) ?? EMPTY}
               marginOpen={marginOpen}
               focusNoteId={focusNoteId}
+              focusRects={focusSeg?.page === i + 1 ? focusSeg.rects : EMPTY}
               onFrameTap={onFrameTap}
               onMarginTap={onMarginTap}
             />
           ))}
       </div>
+
+      {focusOn && (
+        <div className="focus-nav">
+          <button className="nav-btn prev" aria-label="이전" onClick={() => step(-1)}>
+            ↑
+          </button>
+          <button className="nav-btn" aria-label="다음" onClick={() => step(1)}>
+            ↓
+          </button>
+        </div>
+      )}
 
       {sel && (
         <div className="toolbar" style={toolbarStyle} onPointerDown={(e) => e.preventDefault()}>

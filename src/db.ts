@@ -13,6 +13,8 @@ export interface Paper extends Synced {
   addedAt: number
   pageCount: number
   lastPage: number
+  /** 따라 읽기 위치: 쪽과 그 쪽 글자 위치 */
+  readingPos?: { page: number; offset: number }
 }
 
 export interface PaperFile {

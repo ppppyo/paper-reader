@@ -22,6 +22,7 @@ a { color: var(--accent); text-decoration: none; }
 .spacer { flex: 1; }
 
 .topbar {
+  flex-wrap: wrap; row-gap: 6px;
   display: flex; align-items: center; gap: 8px;
   padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top));
   background: var(--paper); border-bottom: 1px solid var(--line);
@@ -134,3 +135,23 @@ a { color: var(--accent); text-decoration: none; }
 .tag.cloud { margin-left: 8px; font-weight: 400; vertical-align: middle; }
 .btn.sync-idle { color: #1f8a3b; }
 .btn.sync-off, .btn.sync-signed-out { color: var(--muted); }
+
+/* 따라 읽기 */
+.focus-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.focus-band {
+  position: absolute; margin: -2px -3px; padding: 2px 3px; box-sizing: content-box;
+  background: rgb(47 111 222 / 0.10); border-bottom: 2px solid rgb(47 111 222 / 0.75); border-radius: 3px;
+  transition: top 0.15s, left 0.15s, width 0.15s;
+}
+.focus-nav {
+  position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 25;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+.focus-nav .nav-btn {
+  width: 60px; height: 60px; border-radius: 50%; border: none; font-size: 22px; cursor: pointer;
+  background: var(--accent); color: white; box-shadow: 0 4px 14px #0003;
+}
+.focus-nav .nav-btn.prev { width: 48px; height: 48px; font-size: 18px; background: var(--paper); color: var(--accent); border: 1px solid var(--line); }
+.unit-switch { display: flex; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.unit-switch button { border: none; background: none; font: inherit; font-size: 13px; padding: 6px 10px; cursor: pointer; color: var(--muted); }
+.unit-switch button.on { background: #e8effc; color: var(--accent); font-weight: 600; }

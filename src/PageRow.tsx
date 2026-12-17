@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { colorCss, db, now, type Highlight, type MarginNote } from './db'
+import { colorCss, db, now, type Highlight, type MarginNote, type Rect } from './db'
 import { pdfjs, type PDFDocumentProxy } from './pdf'
 
 export const MARGIN_WIDTH = 260
@@ -13,11 +13,13 @@ interface Props {
   notes: MarginNote[]
   marginOpen: boolean
   focusNoteId: string | null
+  /** 따라 읽기로 지금 읽는 곳 (이 쪽이 아니면 빈 배열) */
+  focusRects: Rect[]
   onFrameTap: (page: number, rx: number, ry: number, clientX: number, clientY: number) => void
   onMarginTap: (page: number, ry: number) => void
 }
 
-function PageRow({ doc, pageNum, baseSize, scale, highlights, notes, marginOpen, focusNoteId, onFrameTap, onMarginTap }: Props) {
+function PageRow({ doc, pageNum, baseSize, scale, highlights, notes, marginOpen, focusNoteId, focusRects, onFrameTap, onMarginTap }: Props) {
   const rowRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
@@ -38,6 +40,8 @@ function PageRow({ doc, pageNum, baseSize, scale, highlights, notes, marginOpen,
     const canvas = canvasRef.current
     const textDiv = textRef.current
     if (!canvas || !textDiv) return
+    const frame = textDiv.parentElement!
+    delete frame.dataset.textReady
     if (!near) {
       canvas.width = 0
       canvas.height = 0
@@ -60,6 +64,10 @@ function PageRow({ doc, pageNum, baseSize, scale, highlights, notes, marginOpen,
       textDiv.replaceChildren()
       tl = new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: textDiv, viewport })
       await tl.render()
+      if (!cancelled) {
+        frame.dataset.textReady = '1'
+        frame.dispatchEvent(new CustomEvent('textready', { bubbles: true }))
+      }
     })().catch((e) => {
       if ((e as Error)?.name !== 'RenderingCancelledException' && !cancelled) console.warn(e)
     })
@@ -110,6 +118,17 @@ function PageRow({ doc, pageNum, baseSize, scale, highlights, notes, marginOpen,
             )),
           )}
         </div>
+        {focusRects.length > 0 && (
+          <div className="focus-layer">
+            {focusRects.map((r, i) => (
+              <div
+                key={i}
+                className="focus-band"
+                style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+              />
+            ))}
+          </div>
+        )}
         <div className="textLayer" ref={textRef} />
         <div className="page-num">{pageNum}</div>
       </div>
