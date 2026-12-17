@@ -26,7 +26,21 @@ let stage: (text: string) => void = () => {}
 let fileNo = 0
 let loadedBytes = 0
 
-async function fetchRetry(url: string, init: RequestInit, tries = 5): Promise<Response> {
+/** 대리 주소로 실패하면 huggingface.co로 바로 한 번 더 */
+async function fetchRetry(url: string, init: RequestInit, tries = 4): Promise<Response> {
+  const viaProxy = proxyBase && url.startsWith(proxyBase)
+  if (viaProxy && proxyBroken) return fetchTries(url.replace(proxyBase, 'https://huggingface.co/'), init, tries)
+  try {
+    return await fetchTries(url, init, viaProxy ? 1 : tries)
+  } catch (e) {
+    if (!viaProxy) throw e
+    proxyBroken = true // 한 번 실패하면 그다음부터는 바로 huggingface.co로
+    stage('이 사이트를 거쳐 받기가 안 돼서 huggingface.co에서 바로 받는 중')
+    return fetchTries(url.replace(proxyBase, 'https://huggingface.co/'), init, tries)
+  }
+}
+
+async function fetchTries(url: string, init: RequestInit, tries: number): Promise<Response> {
   let last: unknown
   for (let i = 0; i < tries; i++) {
     try {
@@ -34,7 +48,7 @@ async function fetchRetry(url: string, init: RequestInit, tries = 5): Promise<Re
       const timer = setTimeout(() => ctl.abort(), 60000)
       const r = await fetch(url, { ...init, signal: ctl.signal }).finally(() => clearTimeout(timer))
       if (r.ok || r.status === 206) return r
-      if (r.status === 404) return r
+      if (r.status === 404 || r.status === 403) return r
       last = new Error(`HTTP ${r.status}`)
     } catch (e) {
       last = e
@@ -105,12 +119,41 @@ async function chunkedFetch(input: string | URL, init?: RequestInit): Promise<Re
 env.fetch = chunkedFetch as typeof env.fetch
 
 let ready: Promise<TranslationPipeline> | null = null
+let proxyBase = ''
+let proxyBroken = false
+
+/**
+ * 같은 사이트의 /hf/ 대리 주소(Cloudflare Pages Function)가 있으면 그쪽으로 받는다.
+ * 아이패드 Safari에서 huggingface.co로 직접 받기가 멈추는 문제를 피하려는 것. 없으면 huggingface.co로 바로 받는다.
+ */
+async function pickHost() {
+  const proxy = new URL('../hf/', self.location.href).href
+  try {
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), 15000)
+    const r = await fetch(`${proxy}${NMT_MODEL}/resolve/main/config.json`, { signal: ctl.signal }).finally(() => clearTimeout(timer))
+    if (r.ok && (await r.json().catch(() => null))?.architectures) {
+      env.remoteHost = proxy
+      proxyBase = proxy
+      return 'proxy'
+    }
+  } catch {
+    // 대리 주소 없음
+  }
+  env.remoteHost = 'https://huggingface.co/'
+  return 'direct'
+}
 
 function load() {
   if (!ready) {
     loadedBytes = 0
     fileNo = 0
-    ready = pipeline('translation', NMT_MODEL, { dtype: 'q8', device: 'wasm' }) as Promise<TranslationPipeline>
+    ready = (async () => {
+      stage('받을 곳 확인 중')
+      const via = await pickHost()
+      stage(via === 'proxy' ? '이 사이트를 거쳐 받는 중' : 'huggingface.co에서 바로 받는 중')
+      return (await pipeline('translation', NMT_MODEL, { dtype: 'q8', device: 'wasm' })) as TranslationPipeline
+    })()
     ready.catch(() => (ready = null))
   }
   return ready
