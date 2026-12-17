@@ -80,8 +80,17 @@ export function parseEnglishMeanings(wikitext: string): string[] {
       pos = stripWikitext(h3[1])
       continue
     }
-    if (/^#(?![:*#])/.test(line)) {
-      const text = stripWikitext(line.replace(/^#+/, ''))
+    // 보통은 "# 뜻" 줄이고, 일부 문서는 "* '''1.뜻'''"처럼 번호 붙은 글머리표를 쓴다
+    const numbered = /^\*\s*(?:'''\s*)?\d+\s*[.)]/.test(line)
+    if (/^#(?![:*#])/.test(line) || numbered) {
+      const text = stripWikitext(
+        line
+          .replace(/^[#*]+/, '')
+          .replace(/^\s*(?:'''\s*)?\d+\s*[.)]\s*/, '')
+          // 영한사전식 가산/불가산 표시(U, C)를 걷어 낸다: "U 추론, 추리;C 추론의 결과"
+          .replace(/(^|;)\s*[UC]\s+(?=\S)/g, '$1')
+          .replace(/;/g, '; '),
+      )
       if (text) out.push(pos && !/어원|발음|참고|파생/.test(pos) ? `(${pos}) ${text}` : text)
     }
   }
