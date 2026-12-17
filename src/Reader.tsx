@@ -9,7 +9,8 @@ import { openPdf, type PDFDocumentProxy } from './pdf'
 import { segmentAt, segmentPage, type FocusUnit, type Segment } from './focus'
 import { readSelection, type SelectionInfo } from './selection'
 import { ensureFile } from './sync'
-import { aiEnabled, summarizeForMargin } from './ai'
+import { aiEnabled } from './ai'
+import { skimSummary } from './skim'
 
 const LAST_COLOR_KEY = 'pr:lastColor'
 const MARGIN_KEY = 'pr:marginOpen'
@@ -271,18 +272,11 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
     if (!sel) return
     const { text, page, rects } = sel
     clearSelection()
-    const id = newId()
     await db.notes.add({
-      id, paperId, page, y: rects[0].y, side: 'right', ai: 1,
-      text: 'AI가 정리하는 중…', updatedAt: now(), deleted: 0,
+      id: newId(), paperId, page, y: rects[0].y, side: 'right', ai: 1,
+      text: skimSummary(text), updatedAt: now(), deleted: 0,
     })
     setMarginOpen(true)
-    try {
-      const notes = await summarizeForMargin(text, paper?.title ?? '')
-      await db.notes.update(id, { text: notes, updatedAt: now() })
-    } catch (e) {
-      await db.notes.update(id, { text: `AI 정리 실패: ${(e as Error).message}`, updatedAt: now() })
-    }
   }
 
   function openLookup() {
@@ -560,8 +554,8 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
             메모
           </button>
           {aiOn && sel.text.length >= 40 && (
-            <button className="tb-btn ai" onClick={aiSummarize} title="선택한 부분을 AI가 여백 메모로 정리">
-              AI 정리
+            <button className="tb-btn ai" onClick={aiSummarize} title="선택한 부분에서 선행 연구·한계·이 논문 문장을 골라 여백에 정리 (기기 안에서만, 무료)">
+              훑어보기 정리
             </button>
           )}
           {sel.isWord && (
