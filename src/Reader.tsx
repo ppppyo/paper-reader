@@ -11,7 +11,7 @@ import { readSelection, type SelectionInfo } from './selection'
 import { ensureFile } from './sync'
 import { aiEnabled } from './ai'
 import { skimNote } from './skim'
-import { getEnKo } from './translate'
+import { canTranslate, getEnKo, NO_TRANSLATOR_MSG } from './translate'
 
 const LAST_COLOR_KEY = 'pr:lastColor'
 const MARGIN_KEY = 'pr:marginOpen'
@@ -307,20 +307,47 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
   /** 글을 훑어보기 정리해서 오른쪽 여백에 붙인다. 버튼을 누른 순간 불러야 기기 안 번역을 쓸 수 있다. */
   const skimText = useCallback(
     async (page: number, text: string, y: number) => {
-      const translator = getEnKo()
       const id = newId()
-      // 먼저 번역 없이 바로 붙이고, 기기 안 번역이 되면 한국어 문장으로 바꾼다.
-      await db.notes.add({
-        id, paperId, page, y, side: 'right', ai: 1,
-        text: await skimNote(text, null), updatedAt: now(), deleted: 0,
+      const base = await skimNote(text, null)
+      let written = ''
+      let chain: Promise<unknown> = Promise.resolve()
+      // 쓰기는 차례대로 (진행 상황과 최종 결과가 엇갈리지 않게)
+      const write = (body: string, first = false) => {
+        chain = chain.then(async () => {
+          if (first) {
+            written = body
+            await db.notes.add({ id, paperId, page, y, side: 'right', ai: 1, text: body, updatedAt: now(), deleted: 0 })
+            return
+          }
+          const cur = await db.notes.get(id)
+          if (!cur || cur.deleted || cur.text !== written) return // 그사이 사용자가 고쳤으면 건드리지 않는다
+          written = body
+          await db.notes.update(id, { text: body, updatedAt: now() })
+        })
+        return chain
+      }
+      let lastStatus = 0
+      // 클릭 직후에 번역 준비를 시작해야 한다 (모델 내려받기는 사용자 동작이 필요)
+      const prep = getEnKo((st) => {
+        if (Date.now() - lastStatus < 700) return
+        lastStatus = Date.now()
+        void write(`${base}\n\n(${st})`)
       })
+      await write(canTranslate() ? `${base}\n\n(한국어로 번역하는 중…)` : `${base}\n\n(${NO_TRANSLATOR_MSG})`, true)
       setMarginOpen(true)
-      const t = await Promise.race([translator, new Promise<null>((r) => setTimeout(() => r(null), 120000))])
-      if (!t) return
-      const before = (await db.notes.get(id))?.text
-      const ko = await skimNote(text, (s) => t.translate(s))
-      const cur = await db.notes.get(id)
-      if (cur && !cur.deleted && cur.text === before) await db.notes.update(id, { text: ko, updatedAt: now() })
+      const r = await prep
+      if (!r.ok) {
+        if (canTranslate()) await write(`${base}\n\n(${r.reason})`)
+        return
+      }
+      let failed: Error | null = null
+      const ko = await skimNote(text, (s) =>
+        r.t.translate(s).catch((e: Error) => {
+          failed = e
+          throw e
+        }),
+      )
+      await write(failed ? `${ko}\n\n(일부 문장 번역 실패: ${(failed as Error).message})` : ko)
     },
     [paperId],
   )
