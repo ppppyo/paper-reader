@@ -65,9 +65,15 @@ type Kind = 'prior' | 'gap' | 'contrib'
 const LABEL: Record<Kind, string> = { prior: '선행', gap: '한계', contrib: '이 논문' }
 const LIMIT: Record<Kind, number> = { prior: 5, gap: 3, contrib: 3 }
 
-export function skimSummary(text: string): string {
+export interface Skim {
+  names: string[]
+  picked: { kind: Kind; sentence: string }[]
+  fallback: boolean
+}
+
+export function skim(text: string): Skim {
   const sentences = splitSentences(text)
-  const picked: { i: number; kind: Kind; score: number }[] = []
+  const scored: { i: number; kind: Kind; score: number }[] = []
   sentences.forEach((s, i) => {
     const cites = (s.match(CITATION) ?? []).length
     const names = findNames(s).length
@@ -75,29 +81,110 @@ export function skimSummary(text: string): string {
     if (CONTRIB.test(s)) kind = 'contrib'
     else if (GAP.test(s)) kind = 'gap'
     else if (cites > 0 || PRIOR.test(s) || names > 0) kind = 'prior'
-    if (kind) picked.push({ i, kind, score: cites * 2 + names + (kind === 'prior' ? 0 : 10) })
+    if (kind) scored.push({ i, kind, score: cites * 2 + names + (kind === 'prior' ? 0 : 10) })
   })
-
   const keep = new Set<number>()
   for (const kind of ['contrib', 'gap', 'prior'] as Kind[]) {
-    picked
+    scored
       .filter((p) => p.kind === kind)
       .sort((a, b) => b.score - a.score || a.i - b.i)
       .slice(0, LIMIT[kind])
       .forEach((p) => keep.add(p.i))
   }
-
-  const lines: string[] = []
-  const names = findNames(text).slice(0, 8)
-  if (names.length) lines.push(`언급: ${names.join(', ')}`)
-
-  const chosen = picked.filter((p) => keep.has(p.i)).sort((a, b) => a.i - b.i)
+  const chosen = scored.filter((p) => keep.has(p.i)).sort((a, b) => a.i - b.i)
   if (chosen.length) {
-    for (const p of chosen) lines.push(`• [${LABEL[p.kind]}] ${shorten(sentences[p.i])}`)
-  } else {
-    // 단서가 없으면 첫 문장과 마지막 문장
-    const ends = sentences.length > 1 ? [sentences[0], sentences[sentences.length - 1]] : sentences
-    for (const s of ends) lines.push(`• ${shorten(s)}`)
+    return { names: findNames(text).slice(0, 8), picked: chosen.map((p) => ({ kind: p.kind, sentence: shorten(sentences[p.i]) })), fallback: false }
   }
+  const ends = sentences.length > 1 ? [sentences[0], sentences[sentences.length - 1]] : sentences
+  return { names: findNames(text).slice(0, 8), picked: ends.map((s) => ({ kind: 'prior' as Kind, sentence: shorten(s) })), fallback: true }
+}
+
+// ── 한국어 개요: 규칙으로 만드는 짧은 한 줄씩 ──
+const GAP_KO: [RegExp, string][] = [
+  [/\b(costly|expensive)\b/i, '비용이 큼'],
+  [/\b(slow|inefficient)\b/i, '느리거나 비효율적'],
+  [/\bsuffer(?:s|ed)?\b/i, '문제가 있음'],
+  [/\bfail(?:s|ed)?\b/i, '잘 안 됨'],
+  [/\b(limited|limitations?)\b/i, '한계가 있음'],
+  [/\b(lacks?|insufficient)\b/i, '부족함'],
+  [/\b(unclear|unknown)\b/i, '불분명함'],
+  [/\b(challeng\w*|difficult|struggles?)\b/i, '어려움'],
+  [/\b(unexplored|not yet|not been)\b/i, '아직 다뤄지지 않음'],
+  [/\bbottleneck\b/i, '병목'],
+  [/\bdrawbacks?\b/i, '단점'],
+]
+const GAP_OBJ = /\b(?:suffer(?:s|ed)? from|lacks?|fail(?:s|ed)? (?:to|on)|struggles? (?:with|to)|limited (?:to|in|by))\s+((?:[\w-]+\s*){1,4})/i
+const CONTRIB_KO: [RegExp, string][] = [
+  [/\bpropos/i, '제안'],
+  [/\bintroduc/i, '도입'],
+  [/\bpresent/i, '제시'],
+  [/\b(develop|design)/i, '개발'],
+  [/\b(show|demonstrat)/i, '보임'],
+  [/\b(stud|investigat|analy)/i, '분석'],
+  [/\baddress/i, '다룸'],
+]
+
+export function koreanOverview(r: Skim): string[] {
+  const of = (k: Kind) => r.picked.filter((p) => p.kind === k).map((p) => p.sentence)
+  const lines: string[] = []
+  const priorNames = [...new Set(of('prior').flatMap(findNames))]
+  if (priorNames.length) lines.push(`선행 연구: ${priorNames.slice(0, 8).join(', ')}`)
+  else if (of('prior').length && !r.fallback) lines.push(`선행 연구 소개 ${of('prior').length}문장`)
+  const gaps: string[] = []
+  for (const s of of('gap')) {
+    const m = s.match(GAP_OBJ)
+    const obj = m?.[1]?.trim().replace(/\s+(and|or|the|a|an|of|in|to|with)$/i, '')
+    const hits = GAP_KO.filter(([re]) => re.test(s))
+    if (!hits.length) hits.push([/$^/, '문제 지적'])
+    for (const [re, ko] of hits) {
+      const phrase = obj && m && re.test(m[0]) ? `${ko} (${obj})` : ko
+      if (!gaps.includes(phrase)) gaps.push(phrase)
+    }
+  }
+  if (gaps.length) lines.push(`한계: ${gaps.join(' · ')}`)
+  let best: { rank: number; s: string; verb: string } | null = null
+  for (const s of of('contrib')) {
+    const rank = CONTRIB_KO.findIndex(([re]) => re.test(s))
+    if (rank >= 0 && (!best || rank < best.rank)) best = { rank, s, verb: CONTRIB_KO[rank][1] }
+  }
+  if (best) {
+    const own = findNames(best.s).filter((n) => !priorNames.includes(n))
+    const makes = best.rank <= 3 // 제안·도입·제시·개발
+    lines.push(`이 논문: ${own.length ? `${own.join(', ')} ${best.verb}` : makes ? `새 방법 ${best.verb}` : `${best.verb}함`}`)
+  }
+  return lines
+}
+
+export type Translate = (s: string) => Promise<string>
+
+/** 여백 메모 글. translate가 있으면(PC Chrome 내장 번역) 문장도 한국어로 바꾼다. */
+export async function skimNote(text: string, translate?: Translate | null): Promise<string> {
+  const r = skim(text)
+  const lines = koreanOverview(r)
+  const extra = r.names.filter((n) => !lines.some((l) => l.includes(n)))
+  if (extra.length) lines.push(`그 밖에 언급: ${extra.join(', ')}`)
+  if (lines.length) lines.push('')
+  for (const p of r.picked) {
+    let s = p.sentence
+    if (translate) {
+      try {
+        s = await translate(s)
+      } catch {
+        // 번역 실패 시 원문 그대로
+      }
+    }
+    lines.push(r.fallback ? `• ${s}` : `• [${LABEL[p.kind]}] ${s}`)
+  }
+  return lines.join('\n')
+}
+
+/** 예전 이름: 번역 없이 바로 만드는 버전 */
+export function skimSummary(text: string): string {
+  const r = skim(text)
+  const lines = koreanOverview(r)
+  const extra = r.names.filter((n) => !lines.some((l) => l.includes(n)))
+  if (extra.length) lines.push(`그 밖에 언급: ${extra.join(', ')}`)
+  if (lines.length) lines.push('')
+  for (const p of r.picked) lines.push(r.fallback ? `• ${p.sentence}` : `• [${LABEL[p.kind]}] ${p.sentence}`)
   return lines.join('\n')
 }

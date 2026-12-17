@@ -10,7 +10,8 @@ import { segmentAt, segmentPage, type FocusUnit, type Segment } from './focus'
 import { readSelection, type SelectionInfo } from './selection'
 import { ensureFile } from './sync'
 import { aiEnabled } from './ai'
-import { skimSummary } from './skim'
+import { skimNote } from './skim'
+import { getEnKo } from './translate'
 
 const LAST_COLOR_KEY = 'pr:lastColor'
 const MARGIN_KEY = 'pr:marginOpen'
@@ -271,12 +272,21 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
   async function aiSummarize() {
     if (!sel) return
     const { text, page, rects } = sel
+    const translator = getEnKo() // 버튼 누른 순간에 시작해야 함
     clearSelection()
+    const id = newId()
+    // 먼저 번역 없이 바로 붙이고, 기기 안 번역이 되면 한국어 문장으로 바꾼다.
     await db.notes.add({
-      id: newId(), paperId, page, y: rects[0].y, side: 'right', ai: 1,
-      text: skimSummary(text), updatedAt: now(), deleted: 0,
+      id, paperId, page, y: rects[0].y, side: 'right', ai: 1,
+      text: await skimNote(text, null), updatedAt: now(), deleted: 0,
     })
     setMarginOpen(true)
+    const t = await Promise.race([translator, new Promise<null>((r) => setTimeout(() => r(null), 120000))])
+    if (!t) return
+    const before = (await db.notes.get(id))?.text
+    const ko = await skimNote(text, (s) => t.translate(s))
+    const cur = await db.notes.get(id)
+    if (cur && !cur.deleted && cur.text === before) await db.notes.update(id, { text: ko, updatedAt: now() })
   }
 
   function openLookup() {
