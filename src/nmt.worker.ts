@@ -8,7 +8,6 @@ import { env, pipeline, type TranslationPipeline } from '@huggingface/transforme
 env.allowLocalModels = false
 // 큰 파일은 아래 chunkedFetch가 조각내어 받고 직접 저장한다 (중간에 끊겨도 이어 받기)
 env.useBrowserCache = false
-declare const __ORT_VERSION__: string
 // 실행기(wasm)는 CDN에서 받아 브라우저가 캐시한다 (앱 파일에 넣기엔 너무 크다)
 if (env.backends.onnx.wasm) env.backends.onnx.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${__ORT_VERSION__}/dist/`
 
@@ -23,13 +22,17 @@ const CHUNK = 8 * 1024 * 1024
 const ck = (url: string, part: string) => `https://nmt-cache.invalid/${encodeURIComponent(url)}/${part}`
 const EXPECTED_TOTAL = 640e6
 let report: (loaded: number) => void = () => {}
+let stage: (text: string) => void = () => {}
+let fileNo = 0
 let loadedBytes = 0
 
 async function fetchRetry(url: string, init: RequestInit, tries = 5): Promise<Response> {
   let last: unknown
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url, init)
+      const ctl = new AbortController()
+      const timer = setTimeout(() => ctl.abort(), 60000)
+      const r = await fetch(url, { ...init, signal: ctl.signal }).finally(() => clearTimeout(timer))
       if (r.ok || r.status === 206) return r
       if (r.status === 404) return r
       last = new Error(`HTTP ${r.status}`)
@@ -50,11 +53,15 @@ async function chunkedFetch(input: string | URL, init?: RequestInit): Promise<Re
   const whole = await cache.match(ck(url, 'whole'))
   if (whole) return whole
   if (!url.endsWith('.onnx')) {
+    stage(`설정 파일 받는 중 (${url.split('/').pop()})`)
     const r = await fetchRetry(url, {})
     if (r.ok) await cache.put(ck(url, 'whole'), r.clone())
     return r
   }
   // 전체 크기 알아내기
+  fileNo++
+  const name = url.split('/').pop()
+  stage(`모델 크기 확인 중 (${name})`)
   let size = Number((await cache.match(ck(url, 'size')))?.headers.get('x-size') ?? 0)
   if (!size) {
     const head = await fetchRetry(url, { headers: { Range: 'bytes=0-0' } })
@@ -69,8 +76,20 @@ async function chunkedFetch(input: string | URL, init?: RequestInit): Promise<Re
     let hit = await cache.match(key)
     if (!hit) {
       const end = Math.min(size, start + CHUNK) - 1
+      stage(`모델 받는 중 (${name})`)
       const r = await fetchRetry(url, { headers: { Range: `bytes=${start}-${end}` } })
-      const buf = await r.arrayBuffer()
+      // 조각 안에서도 진행률을 보여 준다
+      const reader = r.body!.getReader()
+      const pieces: Uint8Array[] = []
+      let got = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        pieces.push(value)
+        got += value.byteLength
+        report(loadedBytes + got)
+      }
+      const buf = await new Blob(pieces as BlobPart[]).arrayBuffer()
       if (buf.byteLength !== end - start + 1) throw new Error(`조각 크기가 맞지 않아요 (${buf.byteLength})`)
       await cache.put(key, new Response(buf))
       hit = await cache.match(key)
@@ -80,6 +99,7 @@ async function chunkedFetch(input: string | URL, init?: RequestInit): Promise<Re
     loadedBytes += b.size
     report(loadedBytes)
   }
+  stage('모델 파일 다 받음, 여는 중…')
   return new Response(new Blob(parts), { headers: { 'content-length': String(size), 'content-type': 'application/octet-stream' } })
 }
 env.fetch = chunkedFetch as typeof env.fetch
@@ -89,6 +109,7 @@ let ready: Promise<TranslationPipeline> | null = null
 function load() {
   if (!ready) {
     loadedBytes = 0
+    fileNo = 0
     ready = pipeline('translation', NMT_MODEL, { dtype: 'q8', device: 'wasm' }) as Promise<TranslationPipeline>
     ready.catch(() => (ready = null))
   }
@@ -98,10 +119,20 @@ function load() {
 self.onmessage = async (e: MessageEvent<In>) => {
   const m = e.data
   const post = (x: object) => (self as unknown as Worker).postMessage({ id: m.id, ...x })
-  report = (loaded) => post({ kind: 'progress', progress: Math.min(99, (loaded / EXPECTED_TOTAL) * 100), loaded, total: EXPECTED_TOTAL })
+  let lastStage = ''
+  let lastPct = 0
+  report = (loaded) => {
+    lastPct = Math.min(99, (loaded / EXPECTED_TOTAL) * 100)
+    post({ kind: 'progress', progress: lastPct, loaded, total: EXPECTED_TOTAL, stage: lastStage })
+  }
+  stage = (text) => {
+    lastStage = text
+    post({ kind: 'progress', progress: lastPct, loaded: loadedBytes, total: EXPECTED_TOTAL, stage: text })
+  }
   try {
-    await navigator.storage?.persist?.().catch(() => false)
+    stage('번역 도구 준비 중')
     const t = await load()
+    if (m.kind === 'load') stage('모델을 메모리에 올렸어요')
     if (m.kind === 'load') return post({ kind: 'done' })
     const out: string[] = []
     for (const s of m.texts) {

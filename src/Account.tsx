@@ -31,9 +31,19 @@ export default function Account() {
 
   async function getModel() {
     setNmtBusy(true)
-    setNmtMsg('번역 모델 받는 중… 0%')
+    setNmtMsg('시작하는 중…')
+    let lastAt = Date.now()
+    let lastText = ''
+    const watch = setInterval(() => {
+      const quiet = Math.round((Date.now() - lastAt) / 1000)
+      if (quiet >= 30) setNmtMsg(`${lastText} — ${quiet}초째 변화가 없어요. 네트워크를 확인하거나, 앱을 새로 고친 뒤 다시 눌러 주세요.`)
+    }, 5000)
     try {
-      await loadNmt((p, mb) => setNmtMsg(`번역 모델 받는 중… ${Math.round(p)}%${mb ? ` (전체 ${Math.round(mb)}MB)` : ''}`))
+      await loadNmt((p, mb, stage) => {
+        lastAt = Date.now()
+        lastText = `${Math.round(p)}%${mb ? ` / 전체 약 ${Math.round(mb)}MB` : ''} · ${stage}`
+        setNmtMsg(lastText)
+      })
       setNmtEnabled(true)
       setNmtOn(true)
       setNmtMsg('받았어요. 이제 이 기기에서도 훑어보기 정리 문장이 한국어로 나와요.')
@@ -49,6 +59,7 @@ export default function Account() {
               : `받기 실패: ${m.trim()}`,
       )
     } finally {
+      clearInterval(watch)
       setNmtBusy(false)
     }
   }
@@ -239,6 +250,7 @@ export default function Account() {
       )}
 
       {msg && <p className="panel-msg">{msg}</p>}
+      <p className="muted small center app-version">앱 버전 {__APP_VERSION__}</p>
     </div>
   )
 }

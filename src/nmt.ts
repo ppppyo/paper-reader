@@ -8,13 +8,13 @@ export const nmtEnabled = () => localStorage.getItem(ON_KEY) === '1'
 export const setNmtEnabled = (on: boolean) => localStorage.setItem(ON_KEY, on ? '1' : '0')
 
 type Out =
-  | { id: number; kind: 'progress'; progress: number; loaded: number; total: number }
+  | { id: number; kind: 'progress'; progress: number; loaded: number; total: number; stage?: string }
   | { id: number; kind: 'done'; out?: string[] }
   | { id: number; kind: 'error'; message: string }
 
 let worker: Worker | null = null
 let seq = 0
-const waiting = new Map<number, { res: (o: string[]) => void; rej: (e: Error) => void; onProgress?: (p: number, mb: number) => void }>()
+const waiting = new Map<number, { res: (o: string[]) => void; rej: (e: Error) => void; onProgress?: (p: number, mb: number, stage: string) => void }>()
 
 function getWorker() {
   if (!worker) {
@@ -23,7 +23,7 @@ function getWorker() {
       const m = e.data
       const w = waiting.get(m.id)
       if (!w) return
-      if (m.kind === 'progress') w.onProgress?.(m.progress, m.total / 1e6)
+      if (m.kind === 'progress') w.onProgress?.(m.progress, m.total / 1e6, m.stage ?? '')
       else if (m.kind === 'done') {
         waiting.delete(m.id)
         w.res(m.out ?? [])
@@ -41,7 +41,7 @@ function getWorker() {
   return worker
 }
 
-function call(msg: { kind: 'load' } | { kind: 'translate'; texts: string[] }, onProgress?: (p: number, mb: number) => void) {
+function call(msg: { kind: 'load' } | { kind: 'translate'; texts: string[] }, onProgress?: (p: number, mb: number, stage: string) => void) {
   const id = ++seq
   return new Promise<string[]>((res, rej) => {
     waiting.set(id, { res, rej, onProgress })
@@ -50,12 +50,13 @@ function call(msg: { kind: 'load' } | { kind: 'translate'; texts: string[] }, on
 }
 
 /** 모델을 받아 둔다 (이미 받았으면 저장소에서 읽기만 한다) */
-export async function loadNmt(onProgress?: (percent: number, totalMb: number) => void) {
-  // 브라우저가 저장 공간을 마음대로 비우지 않게 부탁한다
-  await navigator.storage?.persist?.().catch(() => false)
+export async function loadNmt(onProgress?: (percent: number, totalMb: number, stage: string) => void) {
+  // 브라우저가 저장 공간을 마음대로 비우지 않게 부탁한다 (기다리지 않음)
+  void navigator.storage?.persist?.().catch(() => false)
+  onProgress?.(0, 0, '번역 도구 불러오는 중')
   await call({ kind: 'load' }, onProgress)
 }
 
-export async function nmtTranslate(texts: string[], onProgress?: (percent: number, totalMb: number) => void) {
+export async function nmtTranslate(texts: string[], onProgress?: (percent: number, totalMb: number, stage: string) => void) {
   return call({ kind: 'translate', texts }, onProgress)
 }

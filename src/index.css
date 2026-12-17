@@ -193,3 +193,4 @@ a { color: var(--accent); text-decoration: none; }
 .hl-dot { width: 22px; height: 16px; border-radius: 4px; border: 2px solid transparent; cursor: pointer; padding: 0; opacity: 0.8; }
 .hl-dot.on { opacity: 1; box-shadow: 0 0 0 2px var(--accent); }
 .small-h { font-size: 14px; margin: 14px 0 2px; }
+.app-version { margin: 20px 0 30px; }

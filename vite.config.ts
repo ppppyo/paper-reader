@@ -2,6 +2,18 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { readFileSync } from 'node:fs'
+import { execSync } from 'node:child_process'
+
+function commit() {
+  if (process.env.CF_PAGES_COMMIT_SHA) return process.env.CF_PAGES_COMMIT_SHA.slice(0, 7)
+  try {
+    return execSync('git rev-parse --short HEAD').toString().trim()
+  } catch {
+    return 'dev'
+  }
+}
+const built = new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+const appVersion = `${commit()} · ${built} 빌드`
 
 const ortVersion = JSON.parse(readFileSync('node_modules/onnxruntime-web/package.json', 'utf8')).version as string
 
@@ -10,6 +22,7 @@ export default defineConfig({
   base: './',
   define: {
     __ORT_VERSION__: JSON.stringify(ortVersion),
+    __APP_VERSION__: JSON.stringify(appVersion),
   },
   worker: { format: 'es' },
   plugins: [
