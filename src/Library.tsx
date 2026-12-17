@@ -30,12 +30,14 @@ export default function Library() {
     setError('')
     try {
       for (const file of Array.from(files)) {
+        // 아이패드 Safari는 고른 파일(File)을 그대로 저장하면 나중에 내용이 비어 보일 수 있어 바이트를 복사해 둔다.
+        const blob = new Blob([await file.arrayBuffer()], { type: 'application/pdf' })
         const { title, pageCount } = await readPdfInfo(file)
         const id = newId()
         const t = now()
         await db.transaction('rw', db.papers, db.files, async () => {
           await db.papers.add({ id, title, pageCount, lastPage: 1, addedAt: t, updatedAt: t, deleted: 0 })
-          await db.files.add({ paperId: id, blob: file })
+          await db.files.add({ paperId: id, blob })
         })
       }
     } catch (e) {

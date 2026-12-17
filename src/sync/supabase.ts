@@ -96,9 +96,12 @@ export class SupabaseRemote implements Remote {
   }
 
   async uploadFile(paperId: string, blob: Blob) {
+    // Blob을 그대로 보내면 아이패드 Safari에서 빈 내용으로 가는 일이 있어 바이트로 읽어서 보낸다.
+    const bytes = await blob.arrayBuffer()
+    if (bytes.byteLength === 0) throw new Error('PDF 올리기 실패: 이 기기에 저장된 PDF 내용이 비어 있어요. 논문을 지우고 PDF를 다시 추가해 주세요.')
     const { error } = await this.sb.storage
       .from('pdfs')
-      .upload(this.path(paperId), blob, { upsert: true, contentType: 'application/pdf' })
+      .upload(this.path(paperId), bytes, { upsert: true, contentType: 'application/pdf' })
     if (error) throw new Error(`PDF 올리기 실패: ${error.message}`)
   }
 
