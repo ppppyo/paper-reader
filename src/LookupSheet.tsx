@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { db, newId, now, type Word } from './db'
+import { db, newId, now, wordId, type Word } from './db'
 import { lemmaCandidates, lookupKo, type LookupResult } from './dictionary'
 
 interface Props {
@@ -60,7 +60,7 @@ export default function LookupSheet({ surface, sentence, paperId, page, onClose 
           updatedAt: t,
         })
       } else {
-        w = { id: newId(), lemma: key, meanings: result?.meanings ?? [], myMeaning, createdAt: t, updatedAt: t, deleted: 0 }
+        w = { id: wordId(key), lemma: key, meanings: result?.meanings ?? [], myMeaning, createdAt: t, updatedAt: t, deleted: 0 }
         await db.words.add(w)
       }
       await db.occurrences.add({

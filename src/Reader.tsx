@@ -6,6 +6,7 @@ import LookupSheet from './LookupSheet'
 import PageRow, { MARGIN_WIDTH } from './PageRow'
 import { openPdf, type PDFDocumentProxy } from './pdf'
 import { readSelection, type SelectionInfo } from './selection'
+import { ensureFile } from './sync'
 
 const LAST_COLOR_KEY = 'pr:lastColor'
 const MARGIN_KEY = 'pr:marginOpen'
@@ -67,9 +68,9 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
     let task: Awaited<ReturnType<typeof openPdf>>['task'] | null = null
     let alive = true
     ;(async () => {
-      const file = await db.files.get(paperId)
-      if (!file) throw new Error('이 기기에 PDF 파일이 없어요')
-      const opened = await openPdf(file.blob)
+      const blob = await ensureFile(paperId)
+      if (!blob) throw new Error('이 기기에 PDF 파일이 없어요. 동기화에 로그인했는지 확인해 주세요.')
+      const opened = await openPdf(blob)
       task = opened.task
       const d = opened.doc
       const s: { w: number; h: number }[] = []

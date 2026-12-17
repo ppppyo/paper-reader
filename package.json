@@ -7,9 +7,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "tsx tests/sync.test.ts"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",
     "pdfjs-dist": "^6.5.438",
@@ -21,7 +23,9 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "fake-indexeddb": "^6.2.9",
     "oxlint": "^1.97.0",
+    "tsx": "^4.23.16",
     "typescript": "~7.0.2",
     "vite": "^8.4.3",
     "vite-plugin-pwa": "^2.0.0"

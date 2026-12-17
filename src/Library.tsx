@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { routeHref } from './App'
 import { db, newId, now } from './db'
 import { readPdfInfo } from './pdf'
+import { useSyncState } from './sync'
 
 export default function Library() {
   const papers = useLiveQuery(
@@ -17,6 +18,8 @@ export default function Library() {
     return m
   }, [])
   const wordCount = useLiveQuery(() => db.words.filter((w) => !w.deleted).count(), [])
+  const localFiles = useLiveQuery(() => db.files.toCollection().primaryKeys(), [])
+  const sync = useSyncState()
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -59,6 +62,15 @@ export default function Library() {
       <header className="topbar">
         <h1>논문 서재</h1>
         <div className="spacer" />
+        <a className={`btn sync-${sync.phase}`} href={routeHref({ name: 'account' })} title="동기화">
+          {sync.phase === 'off' || sync.phase === 'signed-out'
+            ? '동기화 꺼짐'
+            : sync.phase === 'syncing'
+              ? '맞추는 중…'
+              : sync.error
+                ? '동기화 오류'
+                : '동기화됨'}
+        </a>
         <a className="btn" href={routeHref({ name: 'vocab' })}>
           단어장 {wordCount ? <span className="badge">{wordCount}</span> : null}
         </a>
@@ -84,7 +96,10 @@ export default function Library() {
           return (
             <li key={p.id}>
               <a className="paper-card" href={routeHref({ name: 'paper', id: p.id })}>
-                <div className="paper-title">{p.title}</div>
+                <div className="paper-title">
+                  {p.title}
+                  {localFiles && !localFiles.includes(p.id) && <span className="tag cloud">서버에 있음 · 열면 내려받기</span>}
+                </div>
                 <div className="paper-meta">
                   <span>
                     {p.lastPage} / {p.pageCount}쪽

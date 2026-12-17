@@ -15,7 +15,7 @@ AI에 기대지 않고 스스로 논문을 읽도록 돕는 웹 앱(PWA)입니�
 
 ## 아직 안 되는 것
 
-- 기기 간 동기화 (2단계, Supabase 예정). 지금은 기기마다 따로 저장됩니다.
+- (2단계 동기화는 아래 참고)
 - Apple Pencil 손글씨 메모, 아는 단어 밑줄 표시, 단어 복습 (4단계)
 - 스캔본 PDF(글자 레이어가 없는 PDF)는 선택·하이라이트가 안 됩니다.
 
@@ -41,3 +41,16 @@ npm run build    # dist/에 배포용 파일 생성
 | `src/dictionary.ts` | 영한 사전 조회와 원형 추정 |
 | `src/LookupSheet.tsx` | 단어 사전 창 |
 | `src/Vocab.tsx` | 단어장 화면 |
+
+## 2단계: 기기 간 동기화 (Supabase)
+
+1. [supabase.com](https://supabase.com)에서 무료 프로젝트를 만든다.
+2. 대시보드 **SQL Editor**에 [`supabase/schema.sql`](supabase/schema.sql)을 통째로 붙여 넣고 **Run**. (기록 표, 나중 수정이 이기는 규칙, 본인 기록만 보이는 보안 규칙, PDF 저장소가 만들어진다.)
+3. (선택) **Authentication → Sign In / Providers → Email**에서 "Confirm email"을 끄면 가입 확인 메일 없이 바로 쓸 수 있다.
+4. 앱의 **동기화** 화면에서 Project URL과 anon public key를 넣고, 이메일·비밀번호로 가입/로그인한다. 아이패드와 PC에서 같은 계정으로 로그인하면 된다.
+   - Cloudflare Pages 환경 변수에 `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`를 넣으면 기기마다 서버 설정을 넣을 필요가 없다.
+
+동작 방식: 모든 기록은 먼저 기기에 저장되고, 앱을 열 때·돌아올 때·고친 지 3초 뒤·30초마다 서버와 맞춘다.
+같은 항목을 두 기기에서 고치면 나중에 고친 쪽이 남는다. PDF는 올린 기기에서 서버로 올라가고, 다른 기기에서는 처음 열 때 내려받는다.
+
+`npm test`는 아이패드·PC 두 기기를 흉내 내 동기화 규칙(충돌, 삭제, 같은 단어 합치기)을 확인한다.

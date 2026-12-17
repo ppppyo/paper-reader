@@ -18,6 +18,8 @@ export interface Paper extends Synced {
 export interface PaperFile {
   paperId: string
   blob: Blob
+  /** 서버 저장소에 올렸는지 (2단계 동기화) */
+  uploaded?: 0 | 1
 }
 
 /** 페이지 크기에 대한 비율(0~1)로 저장해 화면 크기가 달라도 같은 자리에 그린다. */
@@ -67,7 +69,7 @@ export interface WordOccurrence extends Synced {
   createdAt: number
 }
 
-export const db = new Dexie('paper-reader') as Dexie & {
+export type AppDb = Dexie & {
   papers: EntityTable<Paper, 'id'>
   files: EntityTable<PaperFile, 'paperId'>
   highlights: EntityTable<Highlight, 'id'>
@@ -76,14 +78,24 @@ export const db = new Dexie('paper-reader') as Dexie & {
   occurrences: EntityTable<WordOccurrence, 'id'>
 }
 
-db.version(1).stores({
-  papers: 'id, updatedAt, deleted',
-  files: 'paperId',
-  highlights: 'id, paperId, [paperId+page], updatedAt',
-  notes: 'id, paperId, [paperId+page], highlightId, updatedAt',
-  words: 'id, &lemma, updatedAt',
-  occurrences: 'id, wordId, paperId, updatedAt',
-})
+/** 테스트에서는 이름과 IndexedDB 구현을 바꿔 여러 "기기"를 흉내 낸다. */
+export function createDb(name: string, options?: ConstructorParameters<typeof Dexie>[1]): AppDb {
+  const d = new Dexie(name, options) as AppDb
+  d.version(1).stores({
+    papers: 'id, updatedAt, deleted',
+    files: 'paperId',
+    highlights: 'id, paperId, [paperId+page], updatedAt',
+    notes: 'id, paperId, [paperId+page], highlightId, updatedAt',
+    words: 'id, &lemma, updatedAt',
+    occurrences: 'id, wordId, paperId, updatedAt',
+  })
+  return d
+}
+
+export const db = createDb('paper-reader')
+
+/** 같은 단어는 어느 기기에서 저장해도 같은 id가 되게 한다 (동기화 때 하나로 합쳐짐). */
+export const wordId = (lemma: string) => `w:${lemma}`
 
 export const newId = () => crypto.randomUUID()
 export const now = () => Date.now()

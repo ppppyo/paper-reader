@@ -1,0 +1,148 @@
+import { useState } from 'react'
+import { routeHref } from './App'
+import { startSync, syncNow, useSyncState } from './sync'
+import { configFromBuild, getClient, readConfig, saveConfig } from './sync/supabase'
+
+function ago(t: number | null) {
+  if (!t) return '아직 안 함'
+  const s = Math.round((Date.now() - t) / 1000)
+  if (s < 60) return '방금'
+  if (s < 3600) return `${Math.round(s / 60)}분 전`
+  return new Date(t).toLocaleString('ko-KR')
+}
+
+export default function Account() {
+  const st = useSyncState()
+  const fromBuild = configFromBuild()
+  const cfg = readConfig()
+  const [url, setUrl] = useState(cfg?.url ?? '')
+  const [key, setKey] = useState(cfg?.anonKey ?? '')
+  const [emailIn, setEmailIn] = useState('')
+  const [pw, setPw] = useState('')
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  function saveServer() {
+    if (!/^https:\/\/.+/.test(url.trim()) || key.trim().length < 20) {
+      setMsg('Project URL(https://…)과 anon public key를 확인해 주세요.')
+      return
+    }
+    saveConfig({ url, anonKey: key })
+    setMsg('서버 설정을 저장했어요.')
+    startSync()
+  }
+
+  async function auth(kind: 'in' | 'up') {
+    const sb = getClient()
+    if (!sb) return
+    setBusy(true)
+    setMsg('')
+    try {
+      if (kind === 'in') {
+        const { error } = await sb.auth.signInWithPassword({ email: emailIn.trim(), password: pw })
+        if (error) throw error
+      } else {
+        const { data, error } = await sb.auth.signUp({ email: emailIn.trim(), password: pw })
+        if (error) throw error
+        if (!data.session) setMsg('가입 확인 메일을 보냈어요. 메일의 링크를 누른 뒤 여기서 로그인하세요.')
+      }
+    } catch (e) {
+      const m = (e as Error).message
+      setMsg(
+        /invalid login/i.test(m)
+          ? '이메일이나 비밀번호가 맞지 않아요.'
+          : /not confirmed/i.test(m)
+            ? '가입 확인 메일의 링크를 먼저 눌러 주세요.'
+            : m,
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="screen">
+      <header className="topbar">
+        <a className="btn" href={routeHref({ name: 'library' })}>
+          ← 서재
+        </a>
+        <h1>동기화</h1>
+      </header>
+
+      <div className="panel">
+        {st.phase === 'off' && (
+          <p>아직 서버가 연결되지 않았어요. 지금은 이 기기 안에만 저장돼요.</p>
+        )}
+        {st.phase === 'signed-out' && <p>로그인하면 아이패드와 PC의 기록이 자동으로 맞춰져요.</p>}
+        {(st.phase === 'idle' || st.phase === 'syncing') && (
+          <>
+            <p>
+              <b>{st.email}</b>(으)로 로그인했어요.
+            </p>
+            <p className="muted">
+              마지막 동기화: {st.phase === 'syncing' ? '맞추는 중…' : ago(st.lastAt)}
+            </p>
+            {st.phase === 'idle' && st.error && <p className="error">{st.error}</p>}
+            <div className="row">
+              <button className="btn primary" disabled={st.phase === 'syncing'} onClick={syncNow}>
+                지금 동기화
+              </button>
+              <button className="btn" onClick={() => getClient()?.auth.signOut()}>
+                로그아웃
+              </button>
+            </div>
+            <p className="muted small">
+              앱을 열 때, 다시 돌아올 때, 무언가 고친 지 3초 뒤, 그리고 화면이 켜져 있는 동안 30초마다 자동으로 맞춰요.
+            </p>
+          </>
+        )}
+      </div>
+
+      {st.phase === 'signed-out' && (
+        <div className="panel">
+          <h2>로그인</h2>
+          <label className="field">
+            <span>이메일</span>
+            <input type="email" autoCapitalize="off" value={emailIn} onChange={(e) => setEmailIn(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>비밀번호 (6자 이상)</span>
+            <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} />
+          </label>
+          <div className="row">
+            <button className="btn primary" disabled={busy} onClick={() => auth('in')}>
+              로그인
+            </button>
+            <button className="btn" disabled={busy} onClick={() => auth('up')}>
+              처음이면 가입
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!fromBuild && (
+        <details className="panel" open={st.phase === 'off'}>
+          <summary>서버 설정 (Supabase)</summary>
+          <p className="muted small">
+            Supabase 프로젝트의 Settings → API에 있는 값을 넣으세요. 기기마다 한 번씩 넣어야 해요.
+          </p>
+          <label className="field">
+            <span>Project URL</span>
+            <input value={url} placeholder="https://xxxx.supabase.co" autoCapitalize="off" onChange={(e) => setUrl(e.target.value)} />
+          </label>
+          <label className="field">
+            <span>anon public key</span>
+            <input value={key} autoCapitalize="off" onChange={(e) => setKey(e.target.value)} />
+          </label>
+          <div className="row">
+            <button className="btn primary" onClick={saveServer}>
+              저장
+            </button>
+          </div>
+        </details>
+      )}
+
+      {msg && <p className="panel-msg">{msg}</p>}
+    </div>
+  )
+}
