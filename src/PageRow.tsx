@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { hitsStroke, packPoint, strokePath, useInkTool } from './ink'
 import { colorCss, db, newId, now, type Highlight, type MarginNote, type Rect } from './db'
 import { pdfjs, type PDFDocumentProxy } from './pdf'
+import { segmentPage, type Segment } from './focus'
 
 export type Side = 'left' | 'right'
 
@@ -20,9 +21,14 @@ interface Props {
   focusRects: Rect[]
   onFrameTap: (page: number, rx: number, ry: number, clientX: number, clientY: number) => void
   onMarginTap: (page: number, ry: number, side: Side) => void
+  /** 훑어보기 정리가 켜져 있으면 문단마다 버튼을 단다 */
+  onSkim?: (page: number, text: string, ry: number) => void
 }
 
-function PageRow({ paperId, doc, pageNum, baseSize, scale, highlights, notes, marginWidth, focusNoteId, focusRects, onFrameTap, onMarginTap }: Props) {
+const SKIM_MIN_CHARS = 120
+
+function PageRow({ paperId, doc, pageNum, baseSize, scale, highlights, notes, marginWidth, focusNoteId, focusRects, onFrameTap, onMarginTap, onSkim }: Props) {
+  const [paras, setParas] = useState<Segment[]>([])
   const rowRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
@@ -69,6 +75,7 @@ function PageRow({ paperId, doc, pageNum, baseSize, scale, highlights, notes, ma
       await tl.render()
       if (!cancelled) {
         frame.dataset.textReady = '1'
+        setParas((segmentPage(frame, 'paragraph') ?? []).filter((p) => p.text.trim().length >= SKIM_MIN_CHARS))
         frame.dispatchEvent(new CustomEvent('textready', { bubbles: true }))
       }
     })().catch((e) => {
@@ -147,6 +154,29 @@ function PageRow({ paperId, doc, pageNum, baseSize, scale, highlights, notes, ma
           </div>
         )}
         <div className="textLayer" ref={textRef} />
+        {onSkim &&
+          paras.map((p, i) => {
+            const r0 = p.rects[0]
+            const left = Math.min(...p.rects.map((r) => r.x))
+            const right = Math.max(...p.rects.map((r) => r.x + r.w))
+            const onLeft = (left + right) / 2 < 0.5
+            return (
+              <button
+                key={i}
+                className={`skim-btn ${onLeft ? 'l' : 'r'}`}
+                style={{ top: `${r0.y * 100}%` }}
+                title="이 문단 훑어보기 정리"
+                aria-label="이 문단 훑어보기 정리"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onSkim(pageNum, p.text, r0.y)
+                }}
+              >
+                요
+              </button>
+            )
+          })}
         <div className="page-num">{pageNum}</div>
       </div>
       {marginWidth > 0 && (

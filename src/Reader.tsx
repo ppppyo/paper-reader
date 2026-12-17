@@ -300,22 +300,30 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
   async function aiSummarize() {
     if (!sel) return
     const { text, page, rects } = sel
-    const translator = getEnKo() // 버튼 누른 순간에 시작해야 함
     clearSelection()
-    const id = newId()
-    // 먼저 번역 없이 바로 붙이고, 기기 안 번역이 되면 한국어 문장으로 바꾼다.
-    await db.notes.add({
-      id, paperId, page, y: rects[0].y, side: 'right', ai: 1,
-      text: await skimNote(text, null), updatedAt: now(), deleted: 0,
-    })
-    setMarginOpen(true)
-    const t = await Promise.race([translator, new Promise<null>((r) => setTimeout(() => r(null), 120000))])
-    if (!t) return
-    const before = (await db.notes.get(id))?.text
-    const ko = await skimNote(text, (s) => t.translate(s))
-    const cur = await db.notes.get(id)
-    if (cur && !cur.deleted && cur.text === before) await db.notes.update(id, { text: ko, updatedAt: now() })
+    await skimText(page, text, rects[0].y)
   }
+
+  /** 글을 훑어보기 정리해서 오른쪽 여백에 붙인다. 버튼을 누른 순간 불러야 기기 안 번역을 쓸 수 있다. */
+  const skimText = useCallback(
+    async (page: number, text: string, y: number) => {
+      const translator = getEnKo()
+      const id = newId()
+      // 먼저 번역 없이 바로 붙이고, 기기 안 번역이 되면 한국어 문장으로 바꾼다.
+      await db.notes.add({
+        id, paperId, page, y, side: 'right', ai: 1,
+        text: await skimNote(text, null), updatedAt: now(), deleted: 0,
+      })
+      setMarginOpen(true)
+      const t = await Promise.race([translator, new Promise<null>((r) => setTimeout(() => r(null), 120000))])
+      if (!t) return
+      const before = (await db.notes.get(id))?.text
+      const ko = await skimNote(text, (s) => t.translate(s))
+      const cur = await db.notes.get(id)
+      if (cur && !cur.deleted && cur.text === before) await db.notes.update(id, { text: ko, updatedAt: now() })
+    },
+    [paperId],
+  )
 
   function openLookup() {
     if (!sel) return
@@ -580,6 +588,7 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
               focusRects={focusSeg?.page === i + 1 ? focusSeg.rects : EMPTY}
               onFrameTap={onFrameTap}
               onMarginTap={onMarginTap}
+              onSkim={aiOn ? skimText : undefined}
             />
           ))}
       </div>
