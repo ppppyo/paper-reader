@@ -1,0 +1,99 @@
+import Dexie, { type EntityTable } from 'dexie'
+
+// 모든 기록 표에는 id(UUID), updatedAt, deleted를 둔다.
+// 2단계 동기화에서 "마지막 동기화 이후 바뀐 행"을 고르는 데 쓴다.
+interface Synced {
+  id: string
+  updatedAt: number
+  deleted: 0 | 1
+}
+
+export interface Paper extends Synced {
+  title: string
+  addedAt: number
+  pageCount: number
+  lastPage: number
+}
+
+export interface PaperFile {
+  paperId: string
+  blob: Blob
+}
+
+/** 페이지 크기에 대한 비율(0~1)로 저장해 화면 크기가 달라도 같은 자리에 그린다. */
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export type HighlightColor = 'yellow' | 'green' | 'red' | 'blue'
+
+export interface Highlight extends Synced {
+  paperId: string
+  page: number
+  rects: Rect[]
+  text: string
+  color: HighlightColor
+}
+
+export interface MarginNote extends Synced {
+  paperId: string
+  page: number
+  /** 페이지 높이에 대한 비율(0~1) */
+  y: number
+  text: string
+  highlightId?: string
+}
+
+export interface Word extends Synced {
+  /** 원형, 소문자 (예: mitigate) */
+  lemma: string
+  /** 사전에서 가져온 뜻 */
+  meanings: string[]
+  /** 내가 고쳐 쓴 뜻 */
+  myMeaning: string
+  createdAt: number
+}
+
+export interface WordOccurrence extends Synced {
+  wordId: string
+  paperId: string
+  page: number
+  /** 실제로 나온 형태 (예: mitigated) */
+  surface: string
+  sentence: string
+  createdAt: number
+}
+
+export const db = new Dexie('paper-reader') as Dexie & {
+  papers: EntityTable<Paper, 'id'>
+  files: EntityTable<PaperFile, 'paperId'>
+  highlights: EntityTable<Highlight, 'id'>
+  notes: EntityTable<MarginNote, 'id'>
+  words: EntityTable<Word, 'id'>
+  occurrences: EntityTable<WordOccurrence, 'id'>
+}
+
+db.version(1).stores({
+  papers: 'id, updatedAt, deleted',
+  files: 'paperId',
+  highlights: 'id, paperId, [paperId+page], updatedAt',
+  notes: 'id, paperId, [paperId+page], highlightId, updatedAt',
+  words: 'id, &lemma, updatedAt',
+  occurrences: 'id, wordId, paperId, updatedAt',
+})
+
+export const newId = () => crypto.randomUUID()
+export const now = () => Date.now()
+
+export const HIGHLIGHT_COLORS: { color: HighlightColor; label: string; css: string }[] = [
+  { color: 'yellow', label: '핵심 주장', css: 'rgb(255 214 10 / 0.45)' },
+  { color: 'green', label: '방법', css: 'rgb(52 199 89 / 0.35)' },
+  { color: 'blue', label: '결과', css: 'rgb(10 132 255 / 0.30)' },
+  { color: 'red', label: '의문', css: 'rgb(255 59 48 / 0.30)' },
+]
+
+export const colorCss = (c: HighlightColor) =>
+  HIGHLIGHT_COLORS.find((h) => h.color === c)?.css ?? HIGHLIGHT_COLORS[0].css
