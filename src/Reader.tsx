@@ -74,6 +74,9 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [sizes, setSizes] = useState<{ w: number; h: number }[]>([])
   const [loadError, setLoadError] = useState('')
+  const [missingFile, setMissingFile] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [attachMsg, setAttachMsg] = useState('')
   const [marginOpen, setMarginOpen] = useState(() => {
     const v = localStorage.getItem(MARGIN_KEY)
     return v ? v === '1' : window.innerWidth >= 1000
@@ -106,8 +109,13 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
     let task: Awaited<ReturnType<typeof openPdf>>['task'] | null = null
     let alive = true
     ;(async () => {
+      setLoadError('')
+      setMissingFile(false)
       const blob = await ensureFile(paperId)
-      if (!blob) throw new Error('이 기기에 PDF 파일이 없어요. 동기화에 로그인했는지 확인해 주세요.')
+      if (!blob) {
+        if (alive) setMissingFile(true)
+        return
+      }
       const opened = await openPdf(blob)
       task = opened.task
       const d = opened.doc
@@ -124,7 +132,27 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
       alive = false
       task?.destroy()
     }
-  }, [paperId])
+  }, [paperId, reloadKey])
+
+  /** 이 기기에 있는 PDF를 이 논문에 연결한다. 연결하면 서버에도 올라가 다른 기기에서도 열린다. */
+  async function attachPdf(file: File | undefined) {
+    if (!file) return
+    setAttachMsg('')
+    try {
+      const blob = new Blob([await file.arrayBuffer()], { type: 'application/pdf' })
+      const opened = await openPdf(blob)
+      const pages = opened.doc.numPages
+      opened.task.destroy()
+      if (paper?.pageCount && pages !== paper.pageCount) {
+        setAttachMsg(`쪽수가 달라요 (이 논문 ${paper.pageCount}쪽, 고른 파일 ${pages}쪽). 같은 PDF인지 확인해 주세요.`)
+        return
+      }
+      await db.files.put({ paperId, blob, uploaded: 0 })
+      setReloadKey((k) => k + 1)
+    } catch (e) {
+      setAttachMsg(`PDF를 열 수 없어요: ${(e as Error).message}`)
+    }
+  }
 
   useEffect(() => localStorage.setItem(MARGIN_KEY, marginOpen ? '1' : '0'), [marginOpen])
   useEffect(() => localStorage.setItem(ZOOM_KEY, String(zoom)), [zoom])
@@ -515,7 +543,27 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
       <InkToolContext.Provider value={ink}>
       <div className="pages" ref={scrollRef} onScroll={() => hlMenu && setHlMenu(null)}>
         {loadError && <p className="error">{loadError}</p>}
-        {!doc && !loadError && <p className="muted center">PDF 여는 중…</p>}
+        {missingFile && (
+          <div className="panel missing-pdf">
+            <h2>이 기기에 PDF가 아직 없어요</h2>
+            <p className="muted small">
+              하이라이트와 메모는 받아 왔지만 PDF 파일은 서버에 아직 없어요. 둘 중 하나를 해 주세요.
+            </p>
+            <ol className="small">
+              <li>이 논문을 처음 추가한 기기에서 앱을 열고 <b>동기화</b> 화면에서 "지금 동기화"를 누른 뒤, 여기서 <b>다시 확인</b>을 누르세요.</li>
+              <li>이 기기에 같은 PDF 파일이 있으면 바로 연결하세요. 연결하면 서버에도 올라가요.</li>
+            </ol>
+            <div className="row">
+              <label className="btn primary">
+                PDF 연결하기
+                <input type="file" accept="application/pdf,.pdf" hidden onChange={(e) => attachPdf(e.target.files?.[0])} />
+              </label>
+              <button className="btn" onClick={() => setReloadKey((k) => k + 1)}>다시 확인</button>
+            </div>
+            {attachMsg && <p className="error">{attachMsg}</p>}
+          </div>
+        )}
+        {!doc && !loadError && !missingFile && <p className="muted center">PDF 여는 중…</p>}
         {doc &&
           sizes.map((s, i) => (
             <PageRow

@@ -175,3 +175,5 @@ a { color: var(--accent); text-decoration: none; }
 .tb-btn.ai { background: #8b6fe8; }
 .check { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 15px; }
 .check input { width: 20px; height: 20px; }
+.missing-pdf { max-width: 560px; margin: 24px auto; }
+.missing-pdf ol { padding-left: 20px; line-height: 1.6; }

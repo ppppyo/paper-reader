@@ -111,6 +111,7 @@ export function startSync() {
 /** 이 기기에 PDF가 없으면(다른 기기에서 추가한 논문) 서버에서 내려받는다. */
 export async function ensureFile(paperId: string): Promise<Blob | null> {
   const f = await db.files.get(paperId)
-  if (f) return f.blob
+  if (f && f.blob.size > 0) return f.blob
+  if (f) await db.files.delete(paperId) // 비어 있는 파일은 없는 것으로 친다
   return engine ? engine.ensureFile(paperId) : null
 }
