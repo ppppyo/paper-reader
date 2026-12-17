@@ -59,6 +59,8 @@ export interface MarginNote extends Synced {
   side?: 'left' | 'right'
   /** 손글씨 획이면 들어 있다 (획 하나 = 기록 하나) */
   ink?: InkStroke
+  /** AI가 정리한 메모 (직접 쓴 메모와 구분해서 보여 준다) */
+  ai?: 1
 }
 
 export interface Word extends Synced {

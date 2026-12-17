@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { routeHref } from './App'
 import { startSync, syncNow, useSyncState } from './sync'
 import { configFromBuild, getClient, readConfig, saveConfig } from './sync/supabase'
+import { aiEnabled, setAiEnabled } from './ai'
 
 function ago(t: number | null) {
   if (!t) return '아직 안 함'
@@ -21,6 +22,7 @@ export default function Account() {
   const [pw, setPw] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [aiOn, setAiOn] = useState(aiEnabled)
 
   function saveServer() {
     if (!/^https:\/\/.+/.test(url.trim()) || key.trim().length < 20) {
@@ -117,6 +119,27 @@ export default function Account() {
               처음이면 가입
             </button>
           </div>
+        </div>
+      )}
+
+      {(st.phase === 'idle' || st.phase === 'syncing') && (
+        <div className="panel">
+          <h2>AI 정리 (선택)</h2>
+          <p className="muted small">
+            켜면 본문을 선택했을 때 "AI 정리" 버튼이 생겨요. 누른 부분만 Claude가 오른쪽 여백에 짧은 메모로 정리하고, AI 메모는 보라색으로 따로 표시돼요.
+            꼼꼼히 읽을 부분 말고, Introduction의 선행 연구 소개처럼 훑고 넘어갈 부분에 쓰는 기능이에요. 한 번에 몇십 원 정도 들어요.
+          </p>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={aiOn}
+              onChange={(e) => {
+                setAiEnabled(e.target.checked)
+                setAiOn(e.target.checked)
+              }}
+            />
+            이 기기에서 AI 정리 버튼 보이기
+          </label>
         </div>
       )}
 

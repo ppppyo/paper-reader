@@ -58,3 +58,18 @@ npm run build    # dist/에 배포용 파일 생성
 같은 항목을 두 기기에서 고치면 나중에 고친 쪽이 남는다. PDF는 올린 기기에서 서버로 올라가고, 다른 기기에서는 처음 열 때 내려받는다.
 
 `npm test`는 아이패드·PC 두 기기를 흉내 내 동기화 규칙(충돌, 삭제, 같은 단어 합치기)을 확인한다.
+
+## AI 정리 (선택, 기본 꺼짐)
+
+Introduction처럼 이전 연구 소개가 많은 부분을 빠르게 훑을 때 쓰는 기능이다. 문단을 길게 선택하고 **AI 정리**를 누르면,
+선택한 부분만 Claude에게 보내고 오른쪽 여백에 보라색 **AI** 메모로 핵심을 정리해 준다. 다른 부분은 보내지 않는다.
+
+API 키는 브라우저에 두지 않고 Supabase 서버(Edge Function)에만 둔다.
+
+1. [console.anthropic.com](https://console.anthropic.com) → **API Keys**에서 키를 만든다. (사용량만큼 과금, 정리 한 번에 약 50원)
+2. Supabase 대시보드 **Edge Functions → Secrets**에 이름 `ANTHROPIC_API_KEY`로 키를 저장한다. 키는 채팅·코드·앱 화면 어디에도 붙여 넣지 않는다.
+3. **Edge Functions → Deploy a new function → Via Editor**에서 이름을 `ai-summarize`로 하고
+   [`supabase/functions/ai-summarize/index.ts`](supabase/functions/ai-summarize/index.ts) 내용을 붙여 넣은 뒤 **Deploy function**. (JWT 확인은 켜 둔다: 로그인한 사용자만 부를 수 있다.)
+4. 앱의 **동기화** 화면에서 "AI 정리" 체크를 켠다. (기기마다 따로 켠다.)
+
+모델은 `claude-opus-5-5`이고, 요청이 안전 필터에 걸리면 서버가 다른 모델로 자동 재시도하는 기능(server-side fallback)을 켜 두었다.

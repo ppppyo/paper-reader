@@ -167,3 +167,11 @@ a { color: var(--accent); text-decoration: none; }
 .pen-dot.on { border-color: white; box-shadow: 0 0 0 2px var(--accent); }
 .pen-txt { border: none; background: none; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; cursor: pointer; color: var(--muted); }
 .pen-txt.on { background: #e8effc; color: var(--accent); font-weight: 600; }
+
+/* AI 메모 */
+.note-card.ai { background: #f7f4ff; border-color: #ddd3fb; border-left-color: #8b6fe8; }
+.note-card.ai textarea { font-size: 13px; }
+.ai-badge { flex: none; align-self: flex-start; margin: 8px 0 0 7px; font-size: 10px; font-weight: 700; color: white; background: #8b6fe8; border-radius: 4px; padding: 1px 4px; }
+.tb-btn.ai { background: #8b6fe8; }
+.check { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 15px; }
+.check input { width: 20px; height: 20px; }

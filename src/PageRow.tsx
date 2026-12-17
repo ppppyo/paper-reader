@@ -411,9 +411,10 @@ function NoteCard({
   return (
     <div
       ref={cardRef}
-      className="note-card"
+      className={`note-card ${note.ai ? 'ai' : ''}`}
       style={{ top, borderLeftColor: accent ? colorCss(accent).replace(/\/ [\d.]+\)/, '/ 1)') : undefined }}
     >
+      {note.ai ? <span className="ai-badge" title="AI가 정리한 메모예요. 직접 고칠 수 있어요.">AI</span> : null}
       <textarea
         ref={areaRef}
         value={text}

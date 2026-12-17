@@ -9,6 +9,7 @@ import { openPdf, type PDFDocumentProxy } from './pdf'
 import { segmentAt, segmentPage, type FocusUnit, type Segment } from './focus'
 import { readSelection, type SelectionInfo } from './selection'
 import { ensureFile } from './sync'
+import { aiEnabled, summarizeForMargin } from './ai'
 
 const LAST_COLOR_KEY = 'pr:lastColor'
 const MARGIN_KEY = 'pr:marginOpen'
@@ -82,6 +83,7 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
   const [sel, setSel] = useState<SelectionInfo | null>(null)
   const [hlMenu, setHlMenu] = useState<{ h: Highlight; x: number; y: number } | null>(null)
   const [lookup, setLookup] = useState<{ surface: string; sentence: string; page: number } | null>(null)
+  const [aiOn] = useState(aiEnabled)
   const [focusNoteId, setFocusNoteId] = useState<string | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -263,6 +265,24 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
     }
     const r0 = h.rects[0]
     await addNote(h.page, r0.y + r0.h / 2, h.id, r0.x + r0.w / 2 < 0.5 ? 'left' : 'right')
+  }
+
+  async function aiSummarize() {
+    if (!sel) return
+    const { text, page, rects } = sel
+    clearSelection()
+    const id = newId()
+    await db.notes.add({
+      id, paperId, page, y: rects[0].y, side: 'right', ai: 1,
+      text: 'AI가 정리하는 중…', updatedAt: now(), deleted: 0,
+    })
+    setMarginOpen(true)
+    try {
+      const notes = await summarizeForMargin(text, paper?.title ?? '')
+      await db.notes.update(id, { text: notes, updatedAt: now() })
+    } catch (e) {
+      await db.notes.update(id, { text: `AI 정리 실패: ${(e as Error).message}`, updatedAt: now() })
+    }
   }
 
   function openLookup() {
@@ -539,6 +559,11 @@ export default function Reader({ paperId, startPage }: { paperId: string; startP
           <button className="tb-btn" onClick={() => addHighlight(lastColor, true)}>
             메모
           </button>
+          {aiOn && sel.text.length >= 40 && (
+            <button className="tb-btn ai" onClick={aiSummarize} title="선택한 부분을 AI가 여백 메모로 정리">
+              AI 정리
+            </button>
+          )}
           {sel.isWord && (
             <button className="tb-btn strong" onClick={openLookup}>
               단어
