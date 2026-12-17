@@ -38,7 +38,16 @@ export default function Account() {
       setNmtOn(true)
       setNmtMsg('받았어요. 이제 이 기기에서도 훑어보기 정리 문장이 한국어로 나와요.')
     } catch (e) {
-      setNmtMsg(`받기 실패: ${(e as Error).message}`)
+      const m = `${(e as Error).name ?? ''} ${(e as Error).message ?? ''}`
+      setNmtMsg(
+        /load failed|failed to fetch|network|HTTP 5/i.test(m)
+          ? '받기가 중간에 끊겼어요. 다시 누르면 받은 데까지 이어서 받아요. 다 받을 때까지 이 화면을 켜 두세요. (와이파이 권장)'
+          : /quota/i.test(m)
+            ? '기기 저장 공간이 부족해요. 약 700MB가 필요해요.'
+            : /memory|RangeError|allocation/i.test(m)
+              ? '기기 메모리가 부족해서 번역 모델을 열지 못했어요. 다른 앱을 닫고 다시 해 보세요.'
+              : `받기 실패: ${m.trim()}`,
+      )
     } finally {
       setNmtBusy(false)
     }
@@ -182,11 +191,11 @@ export default function Account() {
             <h3 className="small-h">이 기기용 번역 모델 (선택)</h3>
             <p className="muted small">
               이 브라우저(아이패드 Safari 등)에는 내장 번역이 없어요. 무료 번역 모델을 한 번 받아 두면 문장도 한국어로 바뀌어요.
-              처음 한 번 약 630MB를 받으니 와이파이에서 받으세요. 번역은 기기 안에서만 하고, 문단 하나에 몇 초~수십 초 걸릴 수 있어요.
+              처음 한 번 약 640MB를 받으니 와이파이에서, 다 받을 때까지 화면을 켜 둔 채로 받으세요. 끊기면 다시 눌러 이어 받을 수 있어요. 번역은 기기 안에서만 하고, 문단 하나에 몇 초~수십 초 걸릴 수 있어요.
             </p>
             <div className="row">
               <button className="btn primary" disabled={nmtBusy} onClick={getModel}>
-                {nmtOn ? '번역 모델 다시 확인' : '번역 모델 받기'}
+                {nmtOn ? '번역 모델 다시 확인' : nmtMsg.includes('이어서') ? '이어서 받기' : '번역 모델 받기'}
               </button>
               {nmtOn && (
                 <button
