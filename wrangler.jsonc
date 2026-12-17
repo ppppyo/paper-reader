@@ -1,0 +1,10 @@
+// Cloudflare Workers 배포 설정. 배포 명령: npx wrangler deploy (npm run build 다음)
+{
+  "name": "paper-reader",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS"
+  }
+}
